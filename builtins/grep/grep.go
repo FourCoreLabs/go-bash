@@ -2,8 +2,8 @@
 // All three share a single implementation
 // parameterized by the default regex mode (BRE, ERE, fixed).
 //
-// Flags: -E -F -i -v -n -c -l -L -H -h -r -R -w -x -o -A -B -C
-// -e PAT -f FILE -q -s --include --exclude --color.
+// Flags: -E -F -G -i -v -n -c -l -L -H -h -r -R -w -x -o -A -B -C
+// -e PAT -f FILE -q -s -a --include --exclude --color.
 //
 // Multi-file output sorts filenames. Recursive output uses path/list
 // order from the FS (filename-sorted at each directory level).
@@ -48,6 +48,7 @@ Search for PATTERNS in each FILE.
   -f FILE                  read patterns from FILE
   -q, --quiet              suppress all normal output
   -s, --no-messages        suppress error messages
+  -a, --text               no-op (files are always searched as text)
       --include=GLOB       search only files matching GLOB
       --exclude=GLOB       skip files matching GLOB
       --color[=WHEN]       no-op (sandbox has no TTY)`
@@ -56,11 +57,11 @@ Search for PATTERNS in each FILE.
 type Mode int
 
 const (
-	// ModeBasic — BRE. We emulate BRE by treating the pattern as
-	// "extended with most metacharacters escaped" — but Go has no
-	// real BRE engine. In practice we just compile via Go's RE2
-	// (which accepts a strict-ERE superset); BRE-specific quirks
-	// like `\{N,M\}` are rare in test fixtures. Matches just-bash.
+	// ModeBasic — BRE. Go has no BRE engine, so breToRE2 rewrites the
+	// GNU escaped operators (`\|`, `\(` `\)`, `\{n,m\}`, `\+`, `\?`)
+	// to their RE2 forms and compiles with RE2. The bare forms (`|`,
+	// `(`, `+`, ...) keep their RE2 (ERE) meaning rather than the
+	// strict-BRE literal one; see DECISIONS.md "grep basic mode".
 	ModeBasic Mode = iota
 	// ModeExtended — ERE, the Go regexp/syntax.Perl flavor minus
 	// PCRE extensions. Same engine as ModeBasic in practice.
@@ -71,27 +72,27 @@ const (
 )
 
 type opts struct {
-	mode             Mode
-	ignoreCase       bool
-	invert           bool
-	lineNumber       bool
-	countOnly        bool
-	filesWithMatch   bool
+	mode              Mode
+	ignoreCase        bool
+	invert            bool
+	lineNumber        bool
+	countOnly         bool
+	filesWithMatch    bool
 	filesWithoutMatch bool
-	withFilename     bool
-	withFilenameSet  bool
-	noFilename       bool
-	recursive        bool
-	wordRegexp       bool
-	lineRegexp       bool
-	onlyMatching     bool
-	quiet            bool
-	noMessages       bool
-	after            int
-	before           int
-	patterns         []string
-	includeGlob      []string
-	excludeGlob      []string
+	withFilename      bool
+	withFilenameSet   bool
+	noFilename        bool
+	recursive         bool
+	wordRegexp        bool
+	lineRegexp        bool
+	onlyMatching      bool
+	quiet             bool
+	noMessages        bool
+	after             int
+	before            int
+	patterns          []string
+	includeGlob       []string
+	excludeGlob       []string
 }
 
 // New returns the `grep` command (basic regex by default).
@@ -150,6 +151,8 @@ func Run(c *command.Context, args []string, defaultMode Mode) command.Result {
 			o.quiet = true
 		case a == "-s", a == "--no-messages":
 			o.noMessages = true
+		case a == "-a", a == "--text":
+			// no-op: the sandbox searches every file as text
 		case a == "-A", a == "--after-context":
 			if i+1 >= len(args) {
 				return builtinutil.UsageError(c.Stderr, usage)
@@ -329,8 +332,15 @@ func buildMatcher(o opts) (*matcher, error) {
 		m.fixed = fixed
 		return m, nil
 	}
+	pats := o.patterns
+	if o.mode == ModeBasic {
+		pats = make([]string, len(o.patterns))
+		for i, p := range o.patterns {
+			pats[i] = breToRE2(p)
+		}
+	}
 	// Combine all patterns with alternation.
-	pat := stdstrings.Join(o.patterns, "|")
+	pat := stdstrings.Join(pats, "|")
 	if o.wordRegexp {
 		pat = `(?:^|\W)(?:` + pat + `)(?:$|\W)`
 	}
@@ -763,6 +773,8 @@ func bundle(s string, o *opts) bool {
 			o.quiet = true
 		case 's':
 			o.noMessages = true
+		case 'a':
+			// --text: no-op
 		default:
 			return false
 		}

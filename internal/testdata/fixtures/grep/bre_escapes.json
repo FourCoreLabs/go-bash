@@ -1,0 +1,8 @@
+{
+  "script": "printf 'foo\\nbar\\nbaz\\n' | grep 'foo\\|bar'; printf 'ab\\nabab\\n' | grep -x '\\(ab\\)\\+'; printf 'x\\n' | grep -an x",
+  "expected": {
+    "stdout": "foo\nbar\nab\nabab\n1:x\n",
+    "stderr": "",
+    "exitCode": 0
+  }
+}

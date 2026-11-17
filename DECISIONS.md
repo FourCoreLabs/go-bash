@@ -551,3 +551,40 @@ Consequences:
   :memory:`). The TS port also supports this shape.
 * **Risk:** None — a script that wants to consume stdin via SQL
   redirection still can (the runtime treats c.Stdin uniformly).
+
+---
+
+## FourCore fork
+
+### grep basic mode: GNU escapes translated, bare metacharacters tolerant
+
+* **What:** In basic mode (plain `grep`, `-G`), `breToRE2`
+  (`builtins/grep/bre.go`) rewrites the GNU escaped operators to RE2
+  before compiling: `\|` alternation, `\(` `\)` grouping, `\{n,m\}`
+  intervals (`\{n\}`, `\{n,\}`, `\{,m\}`), `\+`, `\?`. It applies to
+  every basic pattern (positional, `-e`, `-f`) before the `-w`/`-x`/`-i`
+  wrappers. The bare forms `|`, `(`, `)`, `{`, `+`, `?` keep the RE2
+  (ERE) meaning they always had here; strict POSIX/GNU BRE makes them
+  literal. `-E` and `-F` are unchanged.
+* **Edges:** bracket expressions are copied verbatim, and RE2 still reads
+  `\` inside them as an escape (POSIX: literal), so `[\|]` matches `|`
+  but not `\`, while `[\d]` and `[^\]]` keep their old meaning. `\\` is
+  a literal backslash. `\+`, `\?` and `\{` with nothing to repeat, and a
+  `\{` that opens no well-formed interval, stay literal.
+* **just-bash citation:** not verified. The old comment said basic mode
+  "Matches just-bash" while compiling patterns straight to RE2. No
+  comparison fixture in
+  `internal/testdata/fixtures/{grep,egrep,fgrep}` uses a basic-mode
+  metacharacter, so none forces either reading.
+* **Why:** RE2 reads `\|` as a literal pipe, so `grep 'foo\|bar'`, the
+  most common GNU form, silently matched nothing and exited 1. The
+  callers are LLM agents, which write the GNU form and draw conclusions
+  from an empty result. Strict bare literals would fix GNU parity at the
+  cost of silently breaking scripts that already rely on bare `|`
+  alternating, so the bare forms stay tolerant.
+* **Regression test:** `builtins/grep/grep_bre_test.go`,
+  `internal/testdata/fixtures/grep/bre_escapes.json`.
+* **Risk:** a pattern written for strict BRE with a bare `(`, `+`, `?`
+  or `|` meant literally matches differently than under GNU grep (or
+  fails to compile, e.g. an unbalanced `(`). `\<`, `\>` and `\b`-style
+  GNU word anchors are not translated (RE2 reads `\<` as a literal `<`).
