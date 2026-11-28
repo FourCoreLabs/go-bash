@@ -3,6 +3,7 @@ package date_test
 import (
 	"bytes"
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -145,5 +146,37 @@ func TestDateStrftimeFull(t *testing.T) {
 	want := "Tue Tuesday Nov November 14 22:13:20 2023 UTC\n"
 	if out != want {
 		t.Errorf("out=%q want=%q", out, want)
+	}
+}
+
+func TestDateRelativeAgo(t *testing.T) {
+	// The builtin resolves "72 hours ago" against the real clock.
+	for _, in := range []string{"72 hours ago", "-72 hours"} {
+		before := time.Now().Add(-72 * time.Hour).Unix()
+		out, e, code := runCmd(t, nil, "-u", "-d", in, "+%s")
+		after := time.Now().Add(-72 * time.Hour).Unix()
+		if code != 0 {
+			t.Fatalf("%q: code=%d stderr=%q", in, code, e)
+		}
+		got, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+		if err != nil || got < before || got > after {
+			t.Errorf("%q: got %q, want between %d and %d", in, out, before, after)
+		}
+	}
+}
+
+func TestDateRelativeAfterDate(t *testing.T) {
+	out, _, code := runCmd(t, nil, "-u", "-d", "2026-01-10T00:00:00Z -72 hours", "+%Y-%m-%dT%H:%M:%SZ")
+	if code != 0 || out != "2026-01-07T00:00:00Z\n" {
+		t.Errorf("code=%d out=%q", code, out)
+	}
+}
+
+func TestDateRelativeInvalid(t *testing.T) {
+	for _, in := range []string{"72 hours agoo", "2026-01-10 12:00:00 -3 days", "next monday", "", "-", "2026-01-10T00:00:00Z -72 hours ago"} {
+		out, e, code := runCmd(t, nil, "-d", in)
+		if code != 1 || out != "" || !strings.Contains(e, "invalid date") {
+			t.Errorf("%q: code=%d out=%q stderr=%q", in, code, out, e)
+		}
 	}
 }

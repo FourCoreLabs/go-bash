@@ -240,6 +240,11 @@ so only pass a value you are comfortable revealing — forwarding the
 host's real `$TZ` (e.g. `os.Getenv("TZ")`) reintroduces the
 disclosure that the UTC default exists to prevent.
 
+`date -d` also takes GNU relative items, alone or after a date:
+`date -u -d '72 hours ago'`, `date -d '2026-01-10 -3 days'`,
+`date -d 'next week'`. Day-of-week items are not supported. See
+`date --help` and DECISIONS.md.
+
 ### `Exec` Options
 
 | Option | Type | Description |

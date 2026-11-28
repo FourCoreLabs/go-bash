@@ -588,3 +588,57 @@ Consequences:
   or `|` meant literally matches differently than under GNU grep (or
   fails to compile, e.g. an unbalanced `(`). `\<`, `\>` and `\b`-style
   GNU word anchors are not translated (RE2 reads `\<` as a literal `<`).
+
+### date -d relative items (GNU coreutils 8.32 subset)
+
+* **What:** `parseDateString` (`builtins/date/date.go`) accepts GNU
+  relative items, alone (relative to now) or after an absolute date or
+  date-time from the existing layout list: `[+|-]N UNIT`, `N UNIT ago`,
+  `UNIT` (one unit), `next|last|this UNIT`, `hence`, and the words
+  `now`, `today`, `yesterday`, `tomorrow`. Units are second/sec,
+  minute/min, hour, day, week, fortnight, month and year, singular or
+  plural, any case. As in GNU, `ago` negates only the item just before
+  it (`1 day 2 hours ago` is +22 hours), a `+`/`-` with no digits after
+  it is dropped, all year/month/day amounts are summed and applied at
+  once with day overflow rolling forward (`2026-03-31 -1 month` is
+  2026-03-03), and hours/minutes/seconds are then added as elapsed
+  time. Calendar math runs in the zone the absolute date was written
+  in (a fixed offset), or in `$TZ` (UTC by default) when there is no
+  absolute date. The parser takes `now` as a parameter so tests fix it.
+* **just-bash citation:** n/a. The forms and every test expectation
+  come from GNU coreutils `date` 8.32 (Git Bash), run with `TZ=UTC`
+  from an absolute base.
+* **Why:** scripts written by LLM agents use
+  `date -u -d '72 hours ago' +%Y-%m-%dT%H:%M:%SZ` to build query
+  windows. Before this change every such call failed with
+  `invalid date`.
+* **Deliberately unsupported (still `invalid date`, exit 1):**
+  * A signed number right after a time of day with no zone, e.g.
+    `2026-01-10 12:00:00 -3 days`. GNU reads `-3` as zone UTC-3 and
+    the bare `days` as +1 day (2026-01-11T15:00:00Z). Nobody means
+    that, so it is an error. Date-only, `Z`/offset/zone-name forms and
+    `Jan 2 15:04:05 2006` take signed items normally, and unsigned
+    items (`12:00:00 1 day ago`) work after a bare time.
+  * Empty or sign-only input (`''`, `-`, `+`). GNU returns midnight
+    today; here they were errors before and stay errors.
+  * Day-of-week items (`monday`, `next friday`). GNU ignores them when
+    a date is present, so they cannot be checked from an absolute base.
+  * Bare numbers (GNU: a time of day or year), ordinal words other than
+    next/last/this, military zone letters, relative items before the
+    date or glued to it (`2026-01-10T00:00:00Z1 day`), and `@SECONDS`
+    followed by anything (GNU rejects that too).
+  * Values outside a `struct tm` int field (e.g. `2147483647 days`)
+    and seconds overflow are errors, never a wrapped time.
+* **GNU syntax errors kept:** after a zone name (`Z`, `UTC`, `EST`) or
+  a trailing year (`Jan 10 2026`), GNU binds a signed item to the zone
+  or year, so `2026-01-10T00:00:00Z -72 hours ago` and
+  `Jan 10 2026 +3 days hence` are invalid there and here. After a
+  numeric offset or a date alone the same text is valid
+  (`2026-01-10 -3 days ago` is +3 days).
+* **Regression test:** `builtins/date/date_relative_test.go` (oracle
+  table, GNU-invalid and unsupported lists, zone cases),
+  `builtins/date/date_test.go`,
+  `internal/testdata/fixtures/date/relative.json`.
+* **Risk:** an absolute date with no zone is still read as UTC (as
+  before this change), while GNU reads it in `$TZ`. With `$TZ` set,
+  such a date plus relative items differs from GNU by the zone offset.
