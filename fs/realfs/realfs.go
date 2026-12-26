@@ -82,7 +82,9 @@ func pathWithin(cleanRoot, real string) bool {
 	if cleanRoot == real {
 		return true
 	}
-	return strings.HasPrefix(real, cleanRoot+string(os.PathSeparator))
+	// The root of a drive ("C:\\", or "/" on Unix) already ends in a separator.
+	sep := string(os.PathSeparator)
+	return strings.HasPrefix(real, strings.TrimSuffix(cleanRoot, sep)+sep)
 }
 
 // OpenFileNoFollow opens a file under root using O_NOFOLLOW semantics
