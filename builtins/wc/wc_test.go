@@ -108,3 +108,16 @@ func TestWcUnknown(t *testing.T) {
 		t.Errorf("got code=%d e=%q", code, e)
 	}
 }
+
+// Columns stay apart when a count is wider than the usual seven digits.
+func TestWcKeepsWideColumnsApart(t *testing.T) {
+	var out strings.Builder
+	res := wc.New().Execute(context.Background(), []string{"wc"}, &command.Context{
+		Stdin:  strings.NewReader(strings.Repeat("a\n", 6_000_000)),
+		Stdout: &out,
+		Stderr: &out,
+	})
+	if res.ExitCode != 0 || out.String() != " 6000000  6000000 12000000\n" {
+		t.Errorf("exit %d, output %q", res.ExitCode, out.String())
+	}
+}

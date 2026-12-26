@@ -19,7 +19,7 @@ func TestDictionaryAndMonth(t *testing.T) {
 		{[]string{"-d"}, "b\n!a\n", "!a\nb\n"},
 		{[]string{"--dictionary-order", "-f"}, "B\n!a\n", "!a\nB\n"},
 		{[]string{"-ds"}, "a!\na#\n", "a!\na#\n"},
-		{[]string{"-du"}, "a!\na!\na#\n", "a!\na#\n"},
+		{[]string{"-du"}, "a!\na!\na#\n", "a!\n"},
 		{[]string{"-M"}, "Dec\nunknown\nfebruary\n JAN\n", "unknown\n JAN\nfebruary\nDec\n"},
 		{[]string{"--month-sort", "-r"}, "Dec\nFeb\nJan\n", "Dec\nFeb\nJan\n"},
 		{[]string{"-Ms"}, "JAN-z\nJAN-a\n", "JAN-z\nJAN-a\n"},

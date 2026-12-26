@@ -22,7 +22,7 @@ func TestUpstreamParity(t *testing.T) {
 		{"yes -- -x --help | head -1", "-x --help\n"},
 		{"yes - | head -1", "-\n"},
 		{"yes ok > out.txt; cat out.txt", strings.Repeat("ok\n", 7)},
-		{"yes | wc -l", "      7\n"},
+		{"yes | wc -l", "7\n"},
 	} {
 		t.Run(tc.script, func(t *testing.T) {
 			n := 7

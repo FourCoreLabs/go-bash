@@ -1,8 +1,9 @@
 // Package nl implements the `nl` built-in.
 //
 // Flags: -b STYLE (a=all, t=non-empty (default), n=none),
-//        -n FORMAT (ln/rn/rz), -w WIDTH (default 6),
-//        -s SEP (default tab).
+//
+//	-n FORMAT (ln/rn/rz), -w WIDTH (default 6),
+//	-s SEP (default tab).
 package nl
 
 import (
@@ -34,6 +35,7 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 	width := 6
 	sep := "\t"
 	var files []string
+	args = builtinutil.ExpandShortOptions(args, "bnws", false, "--body-numbering", "--number-format", "--number-width", "--number-separator")
 	i := 1
 	for ; i < len(args); i++ {
 		a := args[i]
@@ -86,7 +88,7 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 			files = append(files, args[i:]...)
 			goto run
 		case strings.HasPrefix(a, "-") && len(a) > 1 && a != "-":
-			return builtinutil.UsageError(c.Stderr, usage)
+			return builtinutil.UnknownOption(c.Stderr, a, usage)
 		default:
 			files = append(files, a)
 		}

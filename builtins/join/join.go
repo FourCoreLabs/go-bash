@@ -15,7 +15,7 @@ import (
 	"github.com/FourCoreLabs/go-bash/internal/builtinutil"
 )
 
-const usage = "join [-1 N] [-2 N] [-t SEP] [-a 1|2] [-e EMPTY] [-o FORMAT] FILE1 FILE2"
+const usage = "join [-1 N] [-2 N] [-t SEP] [-a 1|2] [-v 1|2] [-e EMPTY] [-o FORMAT] FILE1 FILE2"
 const helpText = `Usage: join [OPTION]... FILE1 FILE2
 For each pair of input lines with identical join fields, write to standard output a line containing the join field followed by the rest of the lines from each file.
 
@@ -33,6 +33,8 @@ type opts struct {
 	format  string
 	unpair1 bool
 	unpair2 bool
+	// -v: print the unpaired lines only
+	onlyUnpaired bool
 }
 
 // New returns the join command.
@@ -41,6 +43,7 @@ func New() command.Command { return command.Define("join", run) }
 func run(_ context.Context, args []string, c *command.Context) command.Result {
 	o := opts{f1: 1, f2: 1, sep: " "}
 	var pos []string
+	args = builtinutil.ExpandShortOptions(args, "12teoav", false)
 	i := 1
 	for ; i < len(args); i++ {
 		a := args[i]
@@ -65,7 +68,7 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 				return builtinutil.UsageError(c.Stderr, usage)
 			}
 			i++
-			o.sep = args[i]
+			o.sep = builtinutil.FieldDelimiter(args[i])
 		case strings.HasPrefix(a, "-t") && len(a) > 2:
 			o.sep = a[2:]
 		case a == "-e":
@@ -80,7 +83,8 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 			}
 			i++
 			o.format = args[i]
-		case a == "-a":
+		case a == "-a", a == "-v":
+			o.onlyUnpaired = o.onlyUnpaired || a == "-v"
 			if i+1 >= len(args) {
 				return builtinutil.UsageError(c.Stderr, usage)
 			}
@@ -90,13 +94,15 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 				o.unpair1 = true
 			case "2":
 				o.unpair2 = true
+			default:
+				return builtinutil.Errorf(c.Stderr, "join", 1, "%s takes 1 or 2", a)
 			}
 		case a == "--":
 			i++
 			pos = append(pos, args[i:]...)
 			goto run
 		case strings.HasPrefix(a, "-") && len(a) > 1 && a != "-":
-			return builtinutil.UsageError(c.Stderr, usage)
+			return builtinutil.UnknownOption(c.Stderr, a, usage)
 		default:
 			pos = append(pos, a)
 		}
@@ -173,38 +179,54 @@ run:
 		}
 		_, _ = fmt.Fprintln(c.Stdout, strings.Join(out, joiner))
 	}
-	// Assume sorted by key (lexically).
+	// The merge below needs both files in key order. On unsorted input it
+	// would skip matching rows, so that is an error, not a short result.
+	for i, lines := range [][]string{a, b} {
+		field := []int{o.f1, o.f2}[i]
+		for n := 1; n < len(lines); n++ {
+			if keyOf(splitOf(lines[n-1]), field) > keyOf(splitOf(lines[n]), field) {
+				return builtinutil.Errorf(c.Stderr, "join", 1,
+					"%s: line %d is out of order; sort both files on the join field first", pos[i], n+1)
+			}
+		}
+	}
+	// sameKey returns the end of the run of lines that share lines[from]'s key.
+	sameKey := func(lines []string, from, field int) int {
+		key, end := keyOf(splitOf(lines[from]), field), from+1
+		for end < len(lines) && keyOf(splitOf(lines[end]), field) == key {
+			end++
+		}
+		return end
+	}
 	i2, j2 := 0, 0
-	for i2 < len(a) && j2 < len(b) {
-		fa := splitOf(a[i2])
-		fb := splitOf(b[j2])
-		ka := keyOf(fa, o.f1)
-		kb := keyOf(fb, o.f2)
+	for i2 < len(a) || j2 < len(b) {
+		var ka, kb string
+		if i2 < len(a) {
+			ka = keyOf(splitOf(a[i2]), o.f1)
+		}
+		if j2 < len(b) {
+			kb = keyOf(splitOf(b[j2]), o.f2)
+		}
 		switch {
-		case ka < kb:
+		case j2 >= len(b) || i2 < len(a) && ka < kb:
 			if o.unpair1 {
 				_, _ = fmt.Fprintln(c.Stdout, a[i2])
 			}
 			i2++
-		case ka > kb:
+		case i2 >= len(a) || ka > kb:
 			if o.unpair2 {
 				_, _ = fmt.Fprintln(c.Stdout, b[j2])
 			}
 			j2++
 		default:
-			writeJoined(ka, fa, fb)
-			i2++
-			j2++
-		}
-	}
-	for ; i2 < len(a); i2++ {
-		if o.unpair1 {
-			_, _ = fmt.Fprintln(c.Stdout, a[i2])
-		}
-	}
-	for ; j2 < len(b); j2++ {
-		if o.unpair2 {
-			_, _ = fmt.Fprintln(c.Stdout, b[j2])
+			// Every pairing of the lines that share the key.
+			endA, endB := sameKey(a, i2, o.f1), sameKey(b, j2, o.f2)
+			for ; i2 < endA && !o.onlyUnpaired; i2++ {
+				for j := j2; j < endB; j++ {
+					writeJoined(ka, splitOf(a[i2]), splitOf(b[j]))
+				}
+			}
+			i2, j2 = endA, endB
 		}
 	}
 	return command.Result{}

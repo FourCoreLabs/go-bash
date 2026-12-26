@@ -12,10 +12,8 @@
 // format string until all args are consumed (printf "%s\n" a b c
 // emits three lines).
 //
-// mvdan/sh has its own printf builtin handled before our ExecHandler,
-// so a bare `printf` invocation in a script never reaches us. This
-// built-in serves `/bin/printf`, `command printf`, and direct
-// dispatch via the registry for tests.
+// mvdan/sh has its own printf, without %f or %q; the CallHandler in bash.go
+// sends a bare `printf` here instead.
 package printf
 
 import (
@@ -53,6 +51,12 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 	if len(args) < 2 {
 		return builtinutil.UsageError(c.Stderr, usage)
 	}
+	if args[1] == "--" && len(args) > 2 {
+		args = args[1:]
+	}
+	if args[1] == "-v" {
+		return builtinutil.Errorf(c.Stderr, "printf", 2, "-v is not supported; use NAME=$(printf ...)")
+	}
 	format := args[1]
 	rest := args[2:]
 
@@ -60,26 +64,33 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 	// conversions it's emitted once and extras are ignored. We also
 	// guard against a pass that consumes zero args (e.g. format =
 	// "%%") so we never spin in an infinite loop.
+	invalid := false
 	hasConversion := strings.Contains(format, "%")
 	var out strings.Builder
 	exit := 0
 	for {
+		if limit := c.Limits.MaxStringLength; limit > 0 && out.Len() > limit {
+			return builtinutil.Errorf(c.Stderr, "printf", 1, "output exceeds %d bytes", limit)
+		}
 		consumed, code, err := formatOnce(&out, format, rest)
 		if err != nil {
 			return builtinutil.Errorf(c.Stderr, "printf", 1, "%s", err.Error())
 		}
 		if code != 0 {
-			exit = code
+			exit, invalid = code, true
 		}
 		rest = rest[consumed:]
 		if len(rest) == 0 || !hasConversion || consumed == 0 {
 			break
 		}
 	}
+	if invalid && c.Stderr != nil {
+		_, _ = io.WriteString(c.Stderr, "printf: an argument is not a number; it was printed as 0\n")
+	}
 	if c.Stdout != nil {
-		if _, err := io.WriteString(c.Stdout, out.String()); err != nil {
-			return builtinutil.Errorf(c.Stderr, "printf", 1, "write: %v", err)
-		}
+		// A reader that has already finished is not an error here.
+		_, _ = io.WriteString(c.Stdout, out.String())
+
 	}
 	return command.Result{ExitCode: exit}
 }
@@ -123,6 +134,13 @@ func formatOnce(w *strings.Builder, format string, args []string) (int, int, err
 			continue
 		}
 		i += advance
+		// Far wider than any real column, and small enough that a format
+		// can't be used to fill memory.
+		for _, n := range []string{spec.width, strings.TrimPrefix(spec.precision, ".")} {
+			if v, err := strconv.Atoi(n); n != "" && (err != nil || v > maxWidth) {
+				return consumed, 1, fmt.Errorf("width or precision above %d", maxWidth)
+			}
+		}
 		var arg string
 		hasArg := false
 		needsArg := spec.kind != 0 && spec.kind != 'T' || spec.kind == 'T'
@@ -146,6 +164,8 @@ func formatOnce(w *strings.Builder, format string, args []string) (int, int, err
 	}
 	return consumed, exit, nil
 }
+
+const maxWidth = 10000
 
 type specParse struct {
 	flags     string
@@ -200,7 +220,8 @@ func parseSpec(format string) (specParse, string, int) {
 		return sp, "", 0
 	}
 	sp.kind = format[i]
-	body := format[:i+1]
+	// Go's fmt has no thousands flag; grouping is off in the C locale anyway.
+	body := "%" + strings.ReplaceAll(sp.flags, "'", "") + sp.width + sp.precision + format[i:i+1]
 	return sp, body, i + 1
 }
 
@@ -226,7 +247,7 @@ func applySpec(sp specParse, body, arg string, hasArg bool) (string, int, error)
 		return fmt.Sprintf(body, f), code, nil
 	case 'b':
 		out, _ := interpretBashEscapes(arg)
-		return out, 0, nil
+		return fmt.Sprintf(body[:len(body)-1]+"s", out), 0, nil
 	case 'q':
 		return shellQuote(arg), 0, nil
 	case 'T':
@@ -245,7 +266,7 @@ func parseInt(s string, hasArg bool) (int64, int) {
 		// 'c → ASCII value of the next character (bash extension).
 		return int64(s[1]), 0
 	}
-	if len(s) >= 1 && s[0] == '"' {
+	if len(s) >= 2 && s[0] == '"' {
 		return int64(s[1]), 0
 	}
 	n, err := strconv.ParseInt(s, 0, 64) // 0 base honors 0x / 0 prefixes
@@ -422,8 +443,29 @@ func decodeBackslash(s string) (string, int, bool) {
 		return "\v", 2, false
 	case '\\':
 		return "\\", 2, false
-	case '"':
-		return "\"", 2, false
+	case '"', '\'', '?':
+		return s[1:2], 2, false
+	case '0', '1', '2', '3', '4', '5', '6', '7':
+		end := 1
+		for end < len(s) && end < 4 && isOctal(s[end]) {
+			end++
+		}
+		n, _ := strconv.ParseUint(s[1:end], 8, 16)
+		return string([]byte{byte(n)}), end, false
+	case 'x', 'u', 'U':
+		limit := map[byte]int{'x': 2, 'u': 4, 'U': 8}[s[1]]
+		end := 2
+		for end < len(s) && end < 2+limit && isHex(s[end]) {
+			end++
+		}
+		if end == 2 {
+			return s[:2], 2, false
+		}
+		n, _ := strconv.ParseUint(s[2:end], 16, 32)
+		if s[1] == 'x' {
+			return string([]byte{byte(n)}), end, false
+		}
+		return string(rune(n)), end, false
 	default:
 		return s[:2], 2, false
 	}
@@ -433,50 +475,34 @@ func decodeBackslash(s string) (string, int, bool) {
 func interpretBashEscapes(s string) (string, bool) {
 	var b strings.Builder
 	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		if s[i] != '\\' || i+1 >= len(s) {
+	for i := 0; i < len(s); {
+		if s[i] != '\\' {
 			b.WriteByte(s[i])
+			i++
 			continue
 		}
-		i++
-		switch s[i] {
-		case 'a':
-			b.WriteByte('\a')
-		case 'b':
-			b.WriteByte('\b')
-		case 'c':
-			return b.String(), true
-		case 'e', 'E':
-			b.WriteByte(0x1b)
-		case 'f':
-			b.WriteByte('\f')
-		case 'n':
-			b.WriteByte('\n')
-		case 'r':
-			b.WriteByte('\r')
-		case 't':
-			b.WriteByte('\t')
-		case 'v':
-			b.WriteByte('\v')
-		case '\\':
-			b.WriteByte('\\')
-		case '0':
-			n := 0
-			j := i + 1
-			for ; j < len(s) && j < i+4 && isOctal(s[j]); j++ {
-				n = n*8 + int(s[j]-'0')
-			}
-			b.WriteByte(byte(n))
-			i = j - 1
-		default:
-			b.WriteByte('\\')
-			b.WriteByte(s[i])
+		// %b writes octal as \0nnn, one digit longer than in a format.
+		if rest := s[i+1:]; len(rest) > 1 && rest[0] == '0' && isOctal(rest[1]) {
+			text, n, _ := decodeBackslash("\\" + rest[1:])
+			b.WriteString(text)
+			i += n + 1
+			continue
 		}
+		text, n, stop := decodeBackslash(s[i:])
+		if stop {
+			return b.String(), true
+		}
+		b.WriteString(text)
+		i += n
 	}
 	return b.String(), false
 }
 
 func isOctal(c byte) bool { return c >= '0' && c <= '7' }
+
+func isHex(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
 
 func init() {
 	command.RegisterBuiltin(New())

@@ -1,10 +1,11 @@
 // Package awk implements the `awk` built-in.
 //
 // Wraps github.com/benhoyt/goawk/interp. The runtime is sandboxed:
-// we disable goawk's file-read / file-write / exec capabilities and
-// route all input through c.FS / c.Stdin. Honors
+// goawk's exec and file-write capabilities are off, and operands and
+// getline read through c.FS, so FNR, FILENAME and ARGV behave as in any
+// awk (`NR==FNR` joins work). Honors
 // Context.Limits.MaxAwkIterations as a derived ctx deadline (goawk
-// 1.31 exposes ExecuteContext but no per-iteration progress hook —
+// exposes ExecuteContext but no per-iteration progress hook —
 // upstream issue candidate).
 package awk
 
@@ -13,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	iofs "io/fs"
 	stdstrings "strings"
 	"time"
 
@@ -126,39 +128,43 @@ run:
 		return builtinutil.Errorf(c.Stderr, "awk", 2, "%v", err)
 	}
 
-	// Build stdin by concatenating file inputs (or use c.Stdin).
-	var inputReader = c.Stdin
-	if len(files) > 0 {
-		var buf bytes.Buffer
-		for _, f := range files {
-			data, err := readVFS(c, f)
-			if err != nil {
-				return builtinutil.Errorf(c.Stderr, "awk", 2, "%s: %v", f, err)
-			}
-			buf.Write(data)
+	// Report a missing operand before any output, as one clear error.
+	for _, f := range files {
+		if f == "" || f == "-" || isAssignment(f) {
+			continue
 		}
-		inputReader = &buf
+		if _, err := c.FS.Stat(builtinutil.ResolvePath(c.Cwd, f)); err != nil {
+			return builtinutil.Errorf(c.Stderr, "awk", 2, "%s: %v", f, err)
+		}
 	}
-	if inputReader == nil {
-		inputReader = stdstrings.NewReader("")
+	stdin := c.Stdin
+	if stdin == nil {
+		stdin = stdstrings.NewReader("")
 	}
 
 	cfg := &awkinterp.Config{
-		Stdin:        inputReader,
-		Output:       c.Stdout,
-		Error:        c.Stderr,
-		Argv0:        "awk",
-		Vars:         vars,
-		NoExec:       true,
-		NoFileWrites: true,
-		NoFileReads:  true,
+		Stdin:         stdin,
+		Output:        c.Stdout,
+		Error:         c.Stderr,
+		Argv0:         "awk",
+		Args:          files,
+		Vars:          vars,
+		NoExec:        true,
+		NoFileWrites:  true,
+		NewlineOutput: awkinterp.RawNewlineMode,
+		FileSystem:    inputFS{c},
+		// Never nil: goawk fills ENVIRON from the host process otherwise.
+		Environ: make([]string, 0, 2*len(c.Env)),
+	}
+	for k, v := range c.Env {
+		cfg.Environ = append(cfg.Environ, k, v)
 	}
 	if fieldSep != "" {
-		cfg.Vars = append(cfg.Vars, "FS", fieldSep)
+		cfg.Vars = append(cfg.Vars, "FS", unescape(fieldSep))
 	}
 
 	// Apply MaxAwkIterations as a time-budget on the derived ctx.
-	// goawk 1.31 has no per-iteration callback (upstream issue
+	// goawk has no per-iteration callback (upstream issue
 	// candidate — see handoff). We approximate by giving the
 	// interpreter a generous wall-clock window proportional to the
 	// iteration cap (1µs per iteration, capped at 30s).
@@ -191,7 +197,37 @@ func appendVar(vars []string, kv string) []string {
 	if idx < 0 {
 		return append(vars, kv, "")
 	}
-	return append(vars, kv[:idx], kv[idx+1:])
+	return append(vars, kv[:idx], unescape(kv[idx+1:]))
+}
+
+// unescape processes backslash escapes in a -F or -v value, as POSIX requires:
+// -F'\\|' reaches awk as \| and splits on a literal pipe. A backslash that
+// starts no defined escape stays, so -v p='C:\Users' keeps its path.
+var unescape = stdstrings.NewReplacer(
+	`\\`, `\`, `\"`, `"`, `\/`, `/`, `\n`, "\n", `\t`, "\t", `\r`, "\r",
+	`\a`, "\a", `\b`, "\b", `\f`, "\f", `\v`, "\v",
+).Replace
+
+// isAssignment reports whether an operand is var=value rather than a file.
+func isAssignment(operand string) bool {
+	name, _, ok := stdstrings.Cut(operand, "=")
+	if !ok || name == "" || name[0] >= '0' && name[0] <= '9' {
+		return false
+	}
+	for _, r := range name {
+		if r != '_' && (r < '0' || r > '9') && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') {
+			return false
+		}
+	}
+	return true
+}
+
+// inputFS opens awk's inputs on the virtual filesystem, relative to the
+// shell's working directory.
+type inputFS struct{ c *command.Context }
+
+func (f inputFS) Open(name string) (iofs.File, error) {
+	return f.c.FS.Open(builtinutil.ResolvePath(f.c.Cwd, name))
 }
 
 func readVFS(c *command.Context, name string) ([]byte, error) {

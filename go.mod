@@ -6,7 +6,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/FourCoreLabs/sh v1.1.0
 	github.com/JohannesKaufmann/html-to-markdown/v2 v2.5.2
-	github.com/benhoyt/goawk v1.31.0
+	github.com/benhoyt/goawk v1.34.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/itchyny/gojq v0.12.19
 	github.com/klauspost/compress v1.18.6

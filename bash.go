@@ -251,15 +251,15 @@ func New(opts BashOptions) (*Bash, error) {
 	useDefaultLayout := opts.Cwd == "" && len(opts.Files) == 0
 	if useDefaultLayout {
 		_ = applyDefaultLayout(b.fs, b.procInfo, b.registry)
-		// Seed $HOME and $PATH only when the caller didn't already
-		// supply them. User-supplied values always win — the layout's
-		// /home/user directory is harmless if HOME points elsewhere.
-		if _, ok := b.env["HOME"]; !ok {
-			b.env["HOME"] = "/home/user"
-		}
+		// Seed $PATH only when the caller didn't already supply it.
 		if _, ok := b.env["PATH"]; !ok {
 			b.env["PATH"] = "/usr/bin:/bin"
 		}
+	}
+	// $HOME is always set: mvdan/sh fills a missing one with the host user's
+	// home directory. A caller's value wins.
+	if _, ok := b.env["HOME"]; !ok {
+		b.env["HOME"] = "/home/user"
 	}
 	// Default Cwd: "/home/user" if neither Cwd nor Files was set; "/"
 	// otherwise. Matches the spec
@@ -594,6 +594,12 @@ func (b *Bash) execLocked(ctx context.Context, script string, opts ExecOptions) 
 				switch args[0] {
 				case "cd", "pwd":
 					args = append([]string{"/bin/" + args[0]}, args[1:]...)
+				case "printf":
+					// mvdan/sh's printf has no %f or %q. A host that left
+					// printf out of the registry keeps mvdan/sh's.
+					if _, ok := b.registry.Lookup("printf"); ok {
+						args = append([]string{"/bin/printf"}, args[1:]...)
+					}
 				}
 			}
 		}

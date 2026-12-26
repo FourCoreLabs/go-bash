@@ -3,7 +3,7 @@
 // parameterized by the default regex mode (BRE, ERE, fixed).
 //
 // Flags: -E -F -G -i -v -n -c -l -L -H -h -r -R -w -x -o -A -B -C
-// -e PAT -f FILE -q -s -a --include --exclude --color.
+// -e PAT -f FILE -q -s -a -m NUM -P --include --exclude --color.
 //
 // Multi-file output sorts filenames. Recursive output uses path/list
 // order from the FS (filename-sorted at each directory level).
@@ -29,6 +29,8 @@ Search for PATTERNS in each FILE.
 
   -E, --extended-regexp    PATTERNS are extended regular expressions
   -F, --fixed-strings      PATTERNS are fixed strings
+  -P, --perl-regexp        PATTERNS are RE2 regular expressions with \K;
+                           lookaround and backreferences are not supported
   -i, --ignore-case        ignore case distinctions
   -v, --invert-match       select non-matching lines
   -n, --line-number        print line number with output lines
@@ -41,6 +43,7 @@ Search for PATTERNS in each FILE.
   -w, --word-regexp        match only whole words
   -x, --line-regexp        match only whole lines
   -o, --only-matching      print only the matching parts of lines
+  -m NUM, --max-count=NUM  stop after NUM selected lines of each FILE
   -A NUM, --after-context  print NUM lines of trailing context
   -B NUM, --before-context print NUM lines of leading context
   -C NUM, --context        print NUM lines of context
@@ -61,7 +64,7 @@ const (
 	// GNU escaped operators (`\|`, `\(` `\)`, `\{n,m\}`, `\+`, `\?`)
 	// to their RE2 forms and compiles with RE2. The bare forms (`|`,
 	// `(`, `+`, ...) keep their RE2 (ERE) meaning rather than the
-	// strict-BRE literal one; see DECISIONS.md "grep basic mode".
+	// strict-BRE literal one alone; see DECISIONS.md "grep basic mode".
 	ModeBasic Mode = iota
 	// ModeExtended — ERE, the Go regexp/syntax.Perl flavor minus
 	// PCRE extensions. Same engine as ModeBasic in practice.
@@ -69,6 +72,8 @@ const (
 	// ModeFixed — literal substring matching. Patterns are NEVER
 	// compiled as regex; `-i` lowercases both sides.
 	ModeFixed
+	// ModePerl — RE2 plus \K.
+	ModePerl
 )
 
 type opts struct {
@@ -88,6 +93,8 @@ type opts struct {
 	onlyMatching      bool
 	quiet             bool
 	noMessages        bool
+	maxCount          int // 0 = no limit
+	maxCountSet       bool
 	after             int
 	before            int
 	patterns          []string
@@ -108,9 +115,19 @@ func runGrep(_ context.Context, args []string, c *command.Context) command.Resul
 func Run(c *command.Context, args []string, defaultMode Mode) command.Result {
 	o := opts{mode: defaultMode}
 	var files []string
+	args = builtinutil.ExpandShortOptions(args, "ABCefm", false,
+		"--after-context", "--before-context", "--context", "--regexp", "--file", "--max-count")
 	i := 1
 	for ; i < len(args); i++ {
 		a := args[i]
+		// --context=3 is --context 3.
+		if name, value, ok := stdstrings.Cut(a, "="); ok && i > 0 {
+			switch name {
+			case "--after-context", "--before-context", "--context", "--max-count", "--file":
+				args = append(append(append([]string{}, args[:i]...), name, value), args[i+1:]...)
+				a = name
+			}
+		}
 		switch {
 		case a == "--help":
 			builtinutil.PrintHelp(c.Stdout, helpText)
@@ -119,6 +136,18 @@ func Run(c *command.Context, args []string, defaultMode Mode) command.Result {
 			o.mode = ModeExtended
 		case a == "-F", a == "--fixed-strings":
 			o.mode = ModeFixed
+		case a == "-P", a == "--perl-regexp":
+			o.mode = ModePerl
+		case a == "-m", a == "--max-count":
+			if i+1 >= len(args) {
+				return builtinutil.UsageError(c.Stderr, usage)
+			}
+			i++
+			n, err := parseInt(args[i])
+			if err != nil {
+				return builtinutil.UsageError(c.Stderr, usage)
+			}
+			o.maxCount, o.maxCountSet = n, true
 		case a == "-G", a == "--basic-regexp":
 			o.mode = ModeBasic
 		case a == "-i", a == "--ignore-case", a == "-y":
@@ -183,24 +212,6 @@ func Run(c *command.Context, args []string, defaultMode Mode) command.Result {
 				return builtinutil.UsageError(c.Stderr, usage)
 			}
 			o.before, o.after = n, n
-		case stdstrings.HasPrefix(a, "-A"):
-			n, err := parseInt(a[2:])
-			if err != nil {
-				return builtinutil.UsageError(c.Stderr, usage)
-			}
-			o.after = n
-		case stdstrings.HasPrefix(a, "-B"):
-			n, err := parseInt(a[2:])
-			if err != nil {
-				return builtinutil.UsageError(c.Stderr, usage)
-			}
-			o.before = n
-		case stdstrings.HasPrefix(a, "-C"):
-			n, err := parseInt(a[2:])
-			if err != nil {
-				return builtinutil.UsageError(c.Stderr, usage)
-			}
-			o.before, o.after = n, n
 		case a == "-e", a == "--regexp":
 			if i+1 >= len(args) {
 				return builtinutil.UsageError(c.Stderr, usage)
@@ -229,13 +240,12 @@ func Run(c *command.Context, args []string, defaultMode Mode) command.Result {
 			i++
 			files = append(files, args[i:]...)
 			goto run
-		case stdstrings.HasPrefix(a, "--"):
-			// Unknown long option.
-			return builtinutil.UsageError(c.Stderr, usage)
-		case stdstrings.HasPrefix(a, "-") && len(a) > 1 && a != "-":
-			if !bundle(a[1:], &o) {
-				return builtinutil.UsageError(c.Stderr, usage)
-			}
+		case stdstrings.HasPrefix(a, "-") && isDigits(a[1:]):
+			// Old-style -NUM context.
+			n, _ := parseInt(a[1:])
+			o.before, o.after = n, n
+		case stdstrings.HasPrefix(a, "-") && a != "-":
+			return builtinutil.UnknownOption(c.Stderr, a, usage)
 		default:
 			files = append(files, a)
 		}
@@ -292,11 +302,13 @@ run:
 		}
 	}
 
+	// As in GNU grep a file that could not be read makes the status 2 even
+	// when another file matched: the search was not complete.
 	switch {
+	case anyError && !(o.quiet && anyMatch):
+		return command.Result{ExitCode: 2}
 	case anyMatch:
 		return command.Result{ExitCode: 0}
-	case anyError:
-		return command.Result{ExitCode: 2}
 	default:
 		return command.Result{ExitCode: 1}
 	}
@@ -305,6 +317,7 @@ run:
 // matcher abstracts over RE2 and fixed-string match modes.
 type matcher struct {
 	regex      *regexp.Regexp
+	group      int // the submatch that is the match: 0, or what -w or \K keeps
 	fixed      []string
 	ignoreCase bool
 	wordRegexp bool
@@ -332,17 +345,31 @@ func buildMatcher(o opts) (*matcher, error) {
 		m.fixed = fixed
 		return m, nil
 	}
-	pats := o.patterns
-	if o.mode == ModeBasic {
-		pats = make([]string, len(o.patterns))
-		for i, p := range o.patterns {
-			pats[i] = breToRE2(p)
+	pats := make([]string, len(o.patterns))
+	for i, p := range o.patterns {
+		switch o.mode {
+		case ModeBasic:
+			pats[i] = basicPattern(p)
+		case ModePerl:
+			kept, err := keepOut(p)
+			if err != nil {
+				return nil, err
+			}
+			if kept != p && len(o.patterns) > 1 {
+				return nil, fmt.Errorf(`\K is supported in a single pattern only`)
+			}
+			pats[i] = kept
+		default:
+			pats[i] = wordAnchors(p)
 		}
 	}
 	// Combine all patterns with alternation.
 	pat := stdstrings.Join(pats, "|")
 	if o.wordRegexp {
-		pat = `(?:^|\W)(?:` + pat + `)(?:$|\W)`
+		if stdstrings.Contains(pat, matchGroup) {
+			return nil, fmt.Errorf(`-w cannot be combined with \K`)
+		}
+		pat = `(?:^|\W)` + matchGroup + pat + `)(?:$|\W)`
 	}
 	if o.lineRegexp {
 		pat = `\A(?:` + pat + `)\z`
@@ -353,9 +380,15 @@ func buildMatcher(o opts) (*matcher, error) {
 	}
 	re, err := regexp.Compile(flags + pat)
 	if err != nil {
+		for _, look := range []string{"(?=", "(?!", "(?<=", "(?<!"} {
+			if stdstrings.Contains(pat, look) {
+				return nil, fmt.Errorf(`lookaround %s is not supported; to leave text before the match out of the output use -P 'before\Kmatch'`, look+"...)")
+			}
+		}
 		return nil, err
 	}
 	m.regex = re
+	m.group = max(re.SubexpIndex(matchGroupName), 0)
 	return m, nil
 }
 
@@ -387,11 +420,11 @@ func (m *matcher) findMatch(line string) (start, end int, ok bool) {
 		}
 		return -1, -1, false
 	}
-	loc := m.regex.FindStringIndex(line)
+	loc := m.regex.FindStringSubmatchIndex(line)
 	if loc == nil {
 		return -1, -1, false
 	}
-	return loc[0], loc[1], true
+	return loc[2*m.group], loc[2*m.group+1], true
 }
 
 // allMatches returns every non-overlapping match in line.
@@ -420,10 +453,30 @@ func (m *matcher) allMatches(line string) [][2]int {
 		sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
 		return out
 	}
-	locs := m.regex.FindAllStringIndex(line, -1)
+	if m.wordRegexp {
+		// The character after a word may also be the one before the next, so
+		// each search resumes at the end of the word itself.
+		var out [][2]int
+		for pos := 0; pos < len(line); {
+			loc := m.regex.FindStringSubmatchIndex(line[pos:])
+			if loc == nil {
+				break
+			}
+			start, end := pos+loc[2*m.group], pos+loc[2*m.group+1]
+			if end > start {
+				out = append(out, [2]int{start, end})
+			}
+			pos = max(end, pos+1)
+		}
+		return out
+	}
+	locs := m.regex.FindAllStringSubmatchIndex(line, -1)
 	out := make([][2]int, 0, len(locs))
 	for _, l := range locs {
-		out = append(out, [2]int{l[0], l[1]})
+		// -o prints no empty matches.
+		if start, end := l[2*m.group], l[2*m.group+1]; end > start {
+			out = append(out, [2]int{start, end})
+		}
 	}
 	return out
 }
@@ -593,8 +646,11 @@ func searchOne(c *command.Context, o *opts, m *matcher, name string) (bool, erro
 	}
 
 	for idx, line := range lines {
+		if o.maxCountSet && count >= o.maxCount && trailing == 0 {
+			break
+		}
 		num := idx + 1
-		isMatch := m.matches(line)
+		isMatch := (!o.maxCountSet || count < o.maxCount) && m.matches(line)
 		if isMatch {
 			count++
 			// Flush before-context.
@@ -718,6 +774,11 @@ func readPatternFile(c *command.Context, name string) ([]string, error) {
 	return stdstrings.Split(s, "\n"), nil
 }
 
+func isDigits(s string) bool {
+	_, err := parseInt(s)
+	return err == nil
+}
+
 func parseInt(s string) (int, error) {
 	n := 0
 	if s == "" {
@@ -733,51 +794,3 @@ func parseInt(s string) (int, error) {
 }
 
 func init() { command.RegisterBuiltin(New()) }
-
-func bundle(s string, o *opts) bool {
-	for _, ch := range s {
-		switch ch {
-		case 'E':
-			o.mode = ModeExtended
-		case 'F':
-			o.mode = ModeFixed
-		case 'G':
-			o.mode = ModeBasic
-		case 'i', 'y':
-			o.ignoreCase = true
-		case 'v':
-			o.invert = true
-		case 'n':
-			o.lineNumber = true
-		case 'c':
-			o.countOnly = true
-		case 'l':
-			o.filesWithMatch = true
-		case 'L':
-			o.filesWithoutMatch = true
-		case 'H':
-			o.withFilename = true
-			o.withFilenameSet = true
-		case 'h':
-			o.noFilename = true
-			o.withFilenameSet = true
-		case 'r', 'R':
-			o.recursive = true
-		case 'w':
-			o.wordRegexp = true
-		case 'x':
-			o.lineRegexp = true
-		case 'o':
-			o.onlyMatching = true
-		case 'q':
-			o.quiet = true
-		case 's':
-			o.noMessages = true
-		case 'a':
-			// --text: no-op
-		default:
-			return false
-		}
-	}
-	return true
-}

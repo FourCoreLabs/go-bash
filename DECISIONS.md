@@ -556,16 +556,18 @@ Consequences:
 
 ## FourCore fork
 
-### grep basic mode: GNU escapes translated, bare metacharacters tolerant
+### grep basic mode: GNU escapes translated, bare operators match either way
 
 * **What:** In basic mode (plain `grep`, `-G`), `breToRE2`
   (`builtins/grep/bre.go`) rewrites the GNU escaped operators to RE2
   before compiling: `\|` alternation, `\(` `\)` grouping, `\{n,m\}`
   intervals (`\{n\}`, `\{n,\}`, `\{,m\}`), `\+`, `\?`. It applies to
   every basic pattern (positional, `-e`, `-f`) before the `-w`/`-x`/`-i`
-  wrappers. The bare forms `|`, `(`, `)`, `{`, `+`, `?` keep the RE2
-  (ERE) meaning they always had here; strict POSIX/GNU BRE makes them
-  literal. `-E` and `-F` are unchanged.
+  wrappers, and `\<` / `\>` become `\b`. GNU BRE makes the bare forms
+  `|`, `(`, `)`, `{`, `+`, `?` literal; callers often mean the operator.
+  A pattern with bare operators therefore matches a line under either
+  reading: GNU's literal one or the ERE one. A bare `|` at an end of the
+  pattern or between spaces is literal only. `-E` and `-F` are unchanged.
 * **Edges:** bracket expressions are copied verbatim, and RE2 still reads
   `\` inside them as an escape (POSIX: literal), so `[\|]` matches `|`
   but not `\`, while `[\d]` and `[^\]]` keep their old meaning. `\\` is
@@ -579,15 +581,24 @@ Consequences:
 * **Why:** RE2 reads `\|` as a literal pipe, so `grep 'foo\|bar'`, the
   most common GNU form, silently matched nothing and exited 1. The
   callers are LLM agents, which write the GNU form and draw conclusions
-  from an empty result. Strict bare literals would fix GNU parity at the
-  cost of silently breaking scripts that already rely on bare `|`
-  alternating, so the bare forms stay tolerant.
+  from an empty result. A missed line reads as "not in the data", which
+  is a worse error than an extra line the caller can see, so an ambiguous
+  bare operator matches under both readings.
 * **Regression test:** `builtins/grep/grep_bre_test.go`,
   `internal/testdata/fixtures/grep/bre_escapes.json`.
-* **Risk:** a pattern written for strict BRE with a bare `(`, `+`, `?`
-  or `|` meant literally matches differently than under GNU grep (or
-  fails to compile, e.g. an unbalanced `(`). `\<`, `\>` and `\b`-style
-  GNU word anchors are not translated (RE2 reads `\<` as a literal `<`).
+* **Risk:** a pattern with a bare operator meant literally can return more
+  lines than GNU grep (never fewer), and `-c` or `-v` then differ. `-F`
+  gives the literal reading alone.
+
+### Other deliberate differences from GNU
+
+* `cut -d'\t'` and the same form elsewhere mean a tab. GNU refuses it.
+* `jq` exits 5 when any input failed, not only the last one, skips the bad
+  input, and names its keys in the error.
+* `join` fails on unsorted input before it prints anything. GNU prints
+  partial rows and warns.
+* Everything else in `testdata/gnu_idioms.json` was recorded from the real
+  GNU tools and must match byte for byte (`TestGNUIdioms`).
 
 ### date -d relative items (GNU coreutils 8.32 subset)
 

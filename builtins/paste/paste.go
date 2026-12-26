@@ -28,6 +28,7 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 	delims := []string{"\t"}
 	serial := false
 	var files []string
+	args = builtinutil.ExpandShortOptions(args, "d", false, "--delimiters")
 	i := 1
 	for ; i < len(args); i++ {
 		a := args[i]
@@ -45,14 +46,12 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 			delims = splitDelims(args[i])
 		case strings.HasPrefix(a, "--delimiters="):
 			delims = splitDelims(strings.TrimPrefix(a, "--delimiters="))
-		case strings.HasPrefix(a, "-d") && len(a) > 2:
-			delims = splitDelims(a[2:])
 		case a == "--":
 			i++
 			files = append(files, args[i:]...)
 			goto run
 		case strings.HasPrefix(a, "-") && len(a) > 1:
-			return builtinutil.UsageError(c.Stderr, usage)
+			return builtinutil.UnknownOption(c.Stderr, a, usage)
 		default:
 			files = append(files, a)
 		}
@@ -75,7 +74,13 @@ func runParallel(c *command.Context, files []string, delims []string) command.Re
 			_ = cl.Close()
 		}
 	}()
+	var stdin *bufio.Scanner
 	for i, f := range files {
+		// "paste - -" takes lines from one stdin in turn.
+		if f == "-" && stdin != nil {
+			readers[i] = stdin
+			continue
+		}
 		r, closer, err := builtinutil.OpenInput(c, f)
 		if err != nil {
 			return builtinutil.Errorf(c.Stderr, "paste", 1, "%s: %v", f, err)
@@ -86,6 +91,9 @@ func runParallel(c *command.Context, files []string, delims []string) command.Re
 		sc := bufio.NewScanner(r)
 		sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
 		readers[i] = sc
+		if f == "-" {
+			stdin = sc
+		}
 	}
 	for {
 		anyOpen := false

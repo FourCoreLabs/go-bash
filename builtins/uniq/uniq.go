@@ -39,6 +39,7 @@ func New() command.Command { return command.Define("uniq", run) }
 func run(_ context.Context, args []string, c *command.Context) command.Result {
 	var o opts
 	var pos []string
+	args = builtinutil.ExpandShortOptions(args, "fsw", false, "--skip-fields", "--skip-chars", "--check-chars")
 	i := 1
 	for ; i < len(args); i++ {
 		a := args[i]
@@ -85,7 +86,7 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 			pos = append(pos, args[i:]...)
 			goto run
 		case strings.HasPrefix(a, "-") && len(a) > 1 && a != "-":
-			return builtinutil.UsageError(c.Stderr, usage)
+			return builtinutil.UnknownOption(c.Stderr, a, usage)
 		default:
 			pos = append(pos, a)
 		}
@@ -139,7 +140,7 @@ run:
 		if o.allDup {
 			for _, l := range g.lines {
 				if o.count {
-					_, _ = fmt.Fprintf(w, "%4d %s\n", g.count, l)
+					_, _ = fmt.Fprintf(w, "%7d %s\n", g.count, l)
 				} else {
 					_, _ = fmt.Fprintln(w, l)
 				}
@@ -147,7 +148,7 @@ run:
 			continue
 		}
 		if o.count {
-			_, _ = fmt.Fprintf(w, "%4d %s\n", g.count, g.line)
+			_, _ = fmt.Fprintf(w, "%7d %s\n", g.count, g.line)
 		} else {
 			_, _ = fmt.Fprintln(w, g.line)
 		}

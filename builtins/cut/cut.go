@@ -118,9 +118,9 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 				return builtinutil.UsageError(c.Stderr, usage)
 			}
 			i++
-			o.delim = args[i]
+			o.delim = builtinutil.FieldDelimiter(args[i])
 		case strings.HasPrefix(a, "--delimiter="):
-			o.delim = strings.TrimPrefix(a, "--delimiter=")
+			o.delim = builtinutil.FieldDelimiter(strings.TrimPrefix(a, "--delimiter="))
 		case a == "-s", a == "--only-delimited":
 			o.only = true
 		case a == "--complement":
@@ -153,7 +153,7 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 			}
 			listSet = true
 		case strings.HasPrefix(a, "-d") && len(a) > 2:
-			o.delim = a[2:]
+			o.delim = builtinutil.FieldDelimiter(a[2:])
 		case strings.HasPrefix(a, "-") && len(a) > 1:
 			return builtinutil.UsageError(c.Stderr, usage)
 		default:

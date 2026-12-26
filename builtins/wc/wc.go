@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -78,6 +79,12 @@ run:
 	}
 	exit := 0
 	var total counts
+	type row struct {
+		counts
+		label string
+	}
+	var rows []row
+	stdin := false
 	for _, f := range files {
 		cnts, err := count(c, f)
 		if err != nil {
@@ -95,37 +102,50 @@ run:
 		label := f
 		if label == "-" {
 			label = ""
+			stdin = true
 		}
-		printRow(c.Stdout, &o, cnts, label)
+		rows = append(rows, row{cnts, label})
 	}
 	if len(files) > 1 {
-		printRow(c.Stdout, &o, total, "total")
+		rows = append(rows, row{total, "total"})
+	}
+	// Column width as in GNU wc: none for a single number, so that
+	// n=$(wc -l < f) is "5" and not "      5", else room for the byte total.
+	width := len(strconv.Itoa(total.bytes))
+	if stdin {
+		width = max(width, 7)
+	}
+	if len(files) == 1 && len(o.columns(total)) == 1 {
+		width = 1
+	}
+	for _, r := range rows {
+		var line strings.Builder
+		for i, n := range o.columns(r.counts) {
+			if i > 0 {
+				line.WriteByte(' ')
+			}
+			fmt.Fprintf(&line, "%*d", width, n)
+		}
+		if r.label != "" {
+			line.WriteString(" " + r.label)
+		}
+		_, _ = fmt.Fprintln(c.Stdout, line.String())
 	}
 	return command.Result{ExitCode: exit}
 }
 
-func printRow(w io.Writer, o *opts, c counts, label string) {
-	parts := make([]string, 0, 5)
-	if o.lines {
-		parts = append(parts, fmt.Sprintf("%7d", c.lines))
+// columns returns the selected counts in the order they are printed.
+func (o *opts) columns(c counts) []int {
+	var out []int
+	for _, col := range []struct {
+		on bool
+		n  int
+	}{{o.lines, c.lines}, {o.words, c.words}, {o.chars, c.chars}, {o.bytes, c.bytes}, {o.maxLine, c.maxLine}} {
+		if col.on {
+			out = append(out, col.n)
+		}
 	}
-	if o.words {
-		parts = append(parts, fmt.Sprintf("%7d", c.words))
-	}
-	if o.chars {
-		parts = append(parts, fmt.Sprintf("%7d", c.chars))
-	}
-	if o.bytes {
-		parts = append(parts, fmt.Sprintf("%7d", c.bytes))
-	}
-	if o.maxLine {
-		parts = append(parts, fmt.Sprintf("%7d", c.maxLine))
-	}
-	line := strings.Join(parts, "")
-	if label != "" {
-		line += " " + label
-	}
-	_, _ = fmt.Fprintln(w, line)
+	return out
 }
 
 func count(c *command.Context, name string) (counts, error) {

@@ -1,0 +1,1815 @@
+{
+ "setup": "cd /tmp/w\nprintf 'host,sev,count\\nweb1,high,12\\ndb1,low,3\\nweb2,high,100\\napp1,medium,7\\n' > a.csv\nprintf '{\"id\":1,\"host\":\"web1\",\"n\":5,\"tags\":[\"a\",\"b\"]}\\n{\"id\":2,\"host\":\"db1\",\"n\":null}\\n{\"id\":3,\"host\":\"web2\",\"n\":12,\"tags\":[]}\\n{\"id\":4,\"host\":\"web1\",\"n\":7,\"tags\":[\"c\"]}\\n' > r.jsonl\nprintf '{\"rows\":[{\"h\":\"x\",\"c\":3},{\"h\":\"y\",\"c\":20},{\"h\":\"z\",\"c\":100}],\"total\":3,\"next\":null}\\n' > d.json\nprintf 'alpha\\nbeta\\ngamma\\ndelta\\nepsilon\\n' > w.txt\nprintf 'b 2\\na 10\\nc 1\\na 9\\n' > k.txt\nprintf '| h | c |\\n|---|---|\\n| x | 3 |\\nplain a|b text\\n' > t.md\nprintf 'C:\\\\Windows\\\\System32\\\\cmd.exe\\nC:\\\\Users\\\\bob\\\\x.exe\\n' > p.txt\nprintf '2026-12-01T10:00:00Z ERROR login failed user=bob ip=10.0.0.5\\n2026-12-01T11:30:00Z INFO ok user=amy ip=10.0.0.6\\n2026-12-02T09:00:00Z ERROR login failed user=bob ip=10.0.0.7\\n' > l.log\nprintf 'a\\nb\\nc\\n' > s1; printf 'b\\nc\\nd\\n' > s2\nprintf '1 one\\n2 two\\n3 three\\n' > j1; printf '1 uno\\n3 tres\\n' > j2\nmkdir -p dir/sub/deep; echo x > dir/f1.md; echo y > dir/sub/f2.txt; echo z > dir/sub/deep/f3.md; : > dir/empty\n",
+ "cases": [
+  {
+   "script": "sort -t, -k3 -n a.csv",
+   "stdout": "host,sev,count\ndb1,low,3\napp1,medium,7\nweb1,high,12\nweb2,high,100\n",
+   "exit": 0
+  },
+  {
+   "script": "sort -t, -k3,3nr a.csv",
+   "stdout": "web2,high,100\nweb1,high,12\napp1,medium,7\ndb1,low,3\nhost,sev,count\n",
+   "exit": 0
+  },
+  {
+   "script": "tail -n +2 a.csv | sort -t, -k2,2 -k3,3nr",
+   "stdout": "web2,high,100\nweb1,high,12\ndb1,low,3\napp1,medium,7\n",
+   "exit": 0
+  },
+  {
+   "script": "sort -t, -nrk3 a.csv",
+   "stdout": "web2,high,100\nweb1,high,12\napp1,medium,7\ndb1,low,3\nhost,sev,count\n",
+   "exit": 0
+  },
+  {
+   "script": "sort -k1,1 -k2,2n k.txt",
+   "stdout": "a 9\na 10\nb 2\nc 1\n",
+   "exit": 0
+  },
+  {
+   "script": "sort -k1,1r -k2,2n k.txt",
+   "stdout": "c 1\nb 2\na 9\na 10\n",
+   "exit": 0
+  },
+  {
+   "script": "sort -rnk2 k.txt",
+   "stdout": "a 10\na 9\nb 2\nc 1\n",
+   "exit": 0
+  },
+  {
+   "script": "sort -u -k1,1 k.txt",
+   "stdout": "a 10\nb 2\nc 1\n",
+   "exit": 0
+  },
+  {
+   "script": "sort -k2n k.txt",
+   "stdout": "c 1\nb 2\na 9\na 10\n",
+   "exit": 0
+  },
+  {
+   "script": "sort -t'\t' -k2 k.txt",
+   "stdout": "a 10\na 9\nb 2\nc 1\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '10%%\\n9%%\\n100%%\\n' | sort -n",
+   "stdout": "9%\n10%\n100%\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '1.5K x\\n900 y\\n2M z\\n' | sort -h",
+   "stdout": "900 y\n1.5K x\n2M z\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '10MB\\n9GB\\n8KB\\n' | sort -h",
+   "stdout": "8KB\n10MB\n9GB\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'v1.10.0\\nv1.9.0\\nv1.2.0\\n' | sort -V",
+   "stdout": "v1.2.0\nv1.9.0\nv1.10.0\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '1.10\\n1.9\\n1.10-rc1\\n' | sort -V",
+   "stdout": "1.9\n1.10\n1.10-rc1\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '1e3\\n200\\n5e1\\n' | sort -g",
+   "stdout": "5e1\n200\n1e3\n",
+   "exit": 0
+  },
+  {
+   "script": "printf -- '-5 a\\n3 b\\n-10 c\\n' | sort -n",
+   "stdout": "-10 c\n-5 a\n3 b\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '9007199254740993 a\\n9007199254740992 b\\n' | sort -n",
+   "stdout": "9007199254740992 b\n9007199254740993 a\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'b\\nA\\na\\nB\\n' | sort -f",
+   "stdout": "A\na\nB\nb\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'b\\nA\\na\\nB\\n' | sort -fu",
+   "stdout": "A\nb\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '10.0.0.10\\n10.0.0.9\\n10.0.0.100\\n' | sort -t. -k4,4n",
+   "stdout": "10.0.0.9\n10.0.0.10\n10.0.0.100\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '10.0.0.10\\n9.0.0.9\\n10.0.0.100\\n' | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n",
+   "stdout": "9.0.0.9\n10.0.0.10\n10.0.0.100\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'x 3\\ny 3\\na 3\\n' | sort -k2,2nr",
+   "stdout": "a 3\nx 3\ny 3\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'x 3\\ny 3\\na 3\\n' | sort -s -k2,2nr",
+   "stdout": "x 3\ny 3\na 3\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '5 a\\n5 b\\n3 c\\n' | sort -nu",
+   "stdout": "3 c\n5 a\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'a\\nb\\n' | sort -c && echo sorted",
+   "stdout": "sorted\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'b\\na\\n' | sort -c 2>/dev/null || echo unsorted",
+   "stdout": "unsorted\n",
+   "exit": 0
+  },
+  {
+   "script": "sort -k1.2 w.txt",
+   "stdout": "gamma\ndelta\nbeta\nalpha\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sort --reverse --numeric-sort --key=2 k.txt",
+   "stdout": "a 10\na 9\nb 2\nc 1\n",
+   "exit": 0
+  },
+  {
+   "script": "sort --field-separator=, --key=3n a.csv",
+   "stdout": "host,sev,count\ndb1,low,3\napp1,medium,7\nweb1,high,12\nweb2,high,100\n",
+   "exit": 0
+  },
+  {
+   "script": "sort -b -k2 k.txt",
+   "stdout": "c 1\na 10\nb 2\na 9\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -r '.host' r.jsonl | sort | uniq -c | sort -rn",
+   "stdout": "      2 web1\n      1 web2\n      1 db1\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -r '.host' r.jsonl | sort | uniq -c | sort -k1,1nr -k2",
+   "stdout": "      2 web1\n      1 db1\n      1 web2\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -r 'select(.n > 5) | .host' r.jsonl",
+   "stdout": "web2\nweb1\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -r '.tags[]?' r.jsonl",
+   "stdout": "a\nb\nc\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -s 'map(.n) | add' r.jsonl",
+   "stdout": "24\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -s 'length' r.jsonl",
+   "stdout": "4\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -r '[.id,.host,.n] | @csv' r.jsonl",
+   "stdout": "1,\"web1\",5\n2,\"db1\",\n3,\"web2\",12\n4,\"web1\",7\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -r '[.id,.host,.n] | @tsv' r.jsonl",
+   "stdout": "1\tweb1\t5\n2\tdb1\t\n3\tweb2\t12\n4\tweb1\t7\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -e '.next' d.json; echo rc=$?",
+   "stdout": "null\nrc=1\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -e '.total' d.json; echo rc=$?",
+   "stdout": "3\nrc=0\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -r '.rows | to_entries[] | \"\\(.key) \\(.value.h)\"' d.json",
+   "stdout": "0 x\n1 y\n2 z\n",
+   "exit": 0
+  },
+  {
+   "script": "jq '.rows | length' d.json",
+   "stdout": "3\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -j '.rows[].h' d.json",
+   "stdout": "xyz",
+   "exit": 0
+  },
+  {
+   "script": "jq -S -c . d.json",
+   "stdout": "{\"next\":null,\"rows\":[{\"c\":3,\"h\":\"x\"},{\"c\":20,\"h\":\"y\"},{\"c\":100,\"h\":\"z\"}],\"total\":3}\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '[inputs.id]' r.jsonl",
+   "stdout": "[\n  1,\n  2,\n  3,\n  4\n]\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n 'reduce inputs as $r (0; . + ($r.n // 0))' r.jsonl",
+   "stdout": "24\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n --slurpfile x r.jsonl '$x | length'",
+   "stdout": "4\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n --rawfile x w.txt '$x | length'",
+   "stdout": "31\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n --args '$ARGS.positional' a b",
+   "stdout": "[\n  \"a\",\n  \"b\"\n]\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n --arg a 1 '$ARGS.named'",
+   "stdout": "{\n  \"a\": \"1\"\n}\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n 'env.HOME | type'",
+   "stdout": "\"string\"\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '$ENV | type'",
+   "stdout": "\"object\"\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '\"2026-12-01T10:00:00Z\" | fromdate'",
+   "stdout": "1796119200\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '1764583200 | todate'",
+   "stdout": "\"2025-12-01T10:00:00Z\"\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '\"a,b\" | split(\",\")'",
+   "stdout": "[\n  \"a\",\n  \"b\"\n]\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '\"abc\" | test(\"B\";\"i\")'",
+   "stdout": "true\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '\"a1b22\" | [scan(\"[0-9]+\")]'",
+   "stdout": "[\n  \"1\",\n  \"22\"\n]\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '\"foo bar\" | sub(\"o+\";\"0\")'",
+   "stdout": "\"f0 bar\"\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '[3,1,2] | sort | first, last'",
+   "stdout": "1\n3\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '{\"a\":1} | has(\"a\")'",
+   "stdout": "true\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '[1,2,3] | .[1:]'",
+   "stdout": "[\n  2,\n  3\n]\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '1,2 | halt_error'; echo rc=$?",
+   "stdout": "rc=5\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '\"bye\\n\" | halt_error(3)'; echo rc=$?",
+   "stdout": "rc=3\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '1, halt, 2'; echo rc=$?",
+   "stdout": "1\nrc=0\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '12345678901234567890'",
+   "stdout": "12345678901234567890\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -c '.n + 1' r.jsonl",
+   "stdout": "6\n1\n13\n8\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -r '.host as $h | .tags[]? | \"\\($h):\\(.)\"' r.jsonl",
+   "stdout": "web1:a\nweb1:b\nweb1:c\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -r 'keys[]' d.json",
+   "stdout": "next\nrows\ntotal\n",
+   "exit": 0
+  },
+  {
+   "script": "jq . missing.json; echo rc=$?",
+   "stdout": "rc=2\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '' | jq .; echo rc=$?",
+   "stdout": "rc=0\n",
+   "exit": 0
+  },
+  {
+   "script": "echo 'null' | jq '.a.b.c'",
+   "stdout": "null\n",
+   "exit": 0
+  },
+  {
+   "script": "echo '\"x\"' | jq -r '@base64, @uri, @html, @sh, @json'",
+   "stdout": "eA==\nx\nx\n'x'\n\"x\"\n",
+   "exit": 0
+  },
+  {
+   "script": "echo 'eA==' | jq -R '@base64d'",
+   "stdout": "\"x\"\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F, '{print $2}' a.csv",
+   "stdout": "sev\nhigh\nlow\nhigh\nmedium\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F, 'NR>1{s[$2]+=$3} END{for(k in s) print k, s[k]}' a.csv | sort",
+   "stdout": "high 112\nlow 3\nmedium 7\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F'|' '{print $2}' t.md",
+   "stdout": " h \n---\n x \nb text\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F'\\\\|' '{print $2}' t.md",
+   "stdout": " h \n---\n x \nb text\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F\"\\\\|\" '{print $2}' t.md",
+   "stdout": " h \n---\n x \nb text\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F'\\|' '{print $2}' t.md",
+   "stdout": " h \n---\n x \nb text\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F'\\\\' '{print $NF}' p.txt",
+   "stdout": "cmd.exe\nx.exe\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F'\\\\\\\\' '{print $NF}' p.txt",
+   "stdout": "cmd.exe\nx.exe\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F'[\\\\\\\\/]' '{print $NF}' p.txt",
+   "stdout": "cmd.exe\nx.exe\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F' \\\\| ' '{print $2}' t.md",
+   "stdout": "c |\n\n3 |\n\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F'\\t' '{print NF}' k.txt",
+   "stdout": "1\n1\n1\n1\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F'\\\\t' '{print NF}' k.txt",
+   "stdout": "1\n1\n1\n1\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -Ft '{print $1}' w.txt",
+   "stdout": "alpha\nbe\ngamma\ndel\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -F: -v OFS=, '{$1=$1; print}' l.log",
+   "stdout": "2026-12-01T10,00,00Z ERROR login failed user=bob ip=10.0.0.5\n2026-12-01T11,30,00Z INFO ok user=amy ip=10.0.0.6\n2026-12-02T09,00,00Z ERROR login failed user=bob ip=10.0.0.7\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -v p='a\\tb' 'BEGIN{print p}'",
+   "stdout": "a\tb\n",
+   "exit": 0
+  },
+  {
+   "script": "awk -v p='C:\\\\Users' 'BEGIN{print p}'",
+   "stdout": "C:\\Users\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'BEGIN{printf \"%5.2f|%-5s|%05d\\n\", 3.14159, \"ab\", 42}'",
+   "stdout": " 3.14|ab   |00042\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'BEGIN{print substr(\"hello\",2,3), index(\"hello\",\"l\"), length(\"hey\"), toupper(\"a\")}'",
+   "stdout": "ell 3 3 A\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'match($0,/ip=[0-9.]+/){print substr($0,RSTART+3,RLENGTH-3)}' l.log",
+   "stdout": "10.0.0.5\n10.0.0.6\n10.0.0.7\n",
+   "exit": 0
+  },
+  {
+   "script": "awk '{gsub(/o/,\"0\"); print}' l.log",
+   "stdout": "2026-12-01T10:00:00Z ERROR l0gin failed user=b0b ip=10.0.0.5\n2026-12-01T11:30:00Z INFO 0k user=amy ip=10.0.0.6\n2026-12-02T09:00:00Z ERROR l0gin failed user=b0b ip=10.0.0.7\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'NR==FNR{a[$1]=$2;next} $1 in a{print $0,a[$1]}' j2 j1",
+   "stdout": "1 one uno\n3 three tres\n",
+   "exit": 0
+  },
+  {
+   "script": "awk '!seen[$1]++' k.txt",
+   "stdout": "b 2\na 10\nc 1\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'BEGIN{print 1e6, 1000000*3, 0.1+0.2, 2^53}'",
+   "stdout": "1000000 3000000 0.3 9007199254740992\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'length > 5' w.txt",
+   "stdout": "epsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'BEGIN{while(i<3)print i++}'",
+   "stdout": "0\n1\n2\n",
+   "exit": 0
+  },
+  {
+   "script": "grep '^|' t.md",
+   "stdout": "| h | c |\n|---|---|\n| x | 3 |\n",
+   "exit": 0
+  },
+  {
+   "script": "grep ' | ' t.md",
+   "stdout": "| h | c |\n| x | 3 |\n",
+   "exit": 0
+  },
+  {
+   "script": "grep '| x |' t.md",
+   "stdout": "| x | 3 |\n",
+   "exit": 0
+  },
+  {
+   "script": "grep '|' t.md",
+   "stdout": "| h | c |\n|---|---|\n| x | 3 |\nplain a|b text\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -c '|' t.md",
+   "stdout": "4\n",
+   "exit": 0
+  },
+  {
+   "script": "grep 'alpha\\|beta' w.txt",
+   "stdout": "alpha\nbeta\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -E 'alpha|beta' w.txt",
+   "stdout": "alpha\nbeta\n",
+   "exit": 0
+  },
+  {
+   "script": "grep 'a\\{2\\}' w.txt",
+   "stdout": "",
+   "exit": 1
+  },
+  {
+   "script": "grep -v '^$' w.txt",
+   "stdout": "alpha\nbeta\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -c zzz w.txt; echo rc=$?",
+   "stdout": "0\nrc=1\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -m1 a w.txt",
+   "stdout": "alpha\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -m 2 a w.txt",
+   "stdout": "alpha\nbeta\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -n -A1 beta w.txt",
+   "stdout": "2:beta\n3-gamma\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -B1 -A1 gamma w.txt",
+   "stdout": "beta\ngamma\ndelta\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -o '[0-9.]\\+$' l.log",
+   "stdout": "10.0.0.5\n10.0.0.6\n10.0.0.7\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -oE '([0-9]{1,3}\\.){3}[0-9]{1,3}' l.log",
+   "stdout": "10.0.0.5\n10.0.0.6\n10.0.0.7\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -oP 'ip=\\K[0-9.]+' l.log",
+   "stdout": "10.0.0.5\n10.0.0.6\n10.0.0.7\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -P '\\d{4}-\\d{2}' l.log",
+   "stdout": "2026-12-01T10:00:00Z ERROR login failed user=bob ip=10.0.0.5\n2026-12-01T11:30:00Z INFO ok user=amy ip=10.0.0.6\n2026-12-02T09:00:00Z ERROR login failed user=bob ip=10.0.0.7\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -w ok l.log",
+   "stdout": "2026-12-01T11:30:00Z INFO ok user=amy ip=10.0.0.6\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -F 'C:\\Windows' p.txt",
+   "stdout": "C:\\Windows\\System32\\cmd.exe\n",
+   "exit": 0
+  },
+  {
+   "script": "grep 'C:\\\\Windows' p.txt",
+   "stdout": "C:\\Windows\\System32\\cmd.exe\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -rl x dir",
+   "stdout": "dir/f1.md\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -rn y dir",
+   "stdout": "dir/sub/f2.txt:1:y\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -rh x dir",
+   "stdout": "x\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -r --include='*.md' z dir",
+   "stdout": "dir/sub/deep/f3.md:z\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -L x dir/f1.md dir/sub/f2.txt",
+   "stdout": "dir/sub/f2.txt\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -q beta w.txt && echo yes",
+   "stdout": "yes\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -iE 'ALPHA|BETA' w.txt",
+   "stdout": "alpha\nbeta\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -e alpha -e beta w.txt",
+   "stdout": "alpha\nbeta\n",
+   "exit": 0
+  },
+  {
+   "script": "grep '\\<ok\\>' l.log",
+   "stdout": "2026-12-01T11:30:00Z INFO ok user=amy ip=10.0.0.6\n",
+   "exit": 0
+  },
+  {
+   "script": "grep 'f(x)' w.txt; echo rc=$?",
+   "stdout": "rc=1\n",
+   "exit": 0
+  },
+  {
+   "script": "echo 'f(x)+1' | grep 'f(x)+1'",
+   "stdout": "f(x)+1\n",
+   "exit": 0
+  },
+  {
+   "script": "echo 'a?b' | grep 'a?b'",
+   "stdout": "a?b\n",
+   "exit": 0
+  },
+  {
+   "script": "echo '{\"a\":1}' | grep '{\"a\"'",
+   "stdout": "{\"a\":1}\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -c '' w.txt",
+   "stdout": "5\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -x beta w.txt",
+   "stdout": "beta\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -vxFf s1 s2",
+   "stdout": "d\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -H beta w.txt",
+   "stdout": "w.txt:beta\n",
+   "exit": 0
+  },
+  {
+   "script": "grep a missing.txt w.txt; echo rc=$?",
+   "stdout": "w.txt:alpha\nw.txt:beta\nw.txt:gamma\nw.txt:delta\nrc=2\n",
+   "exit": 0
+  },
+  {
+   "script": "cut -d, -f1,3 a.csv",
+   "stdout": "host,count\nweb1,12\ndb1,3\nweb2,100\napp1,7\n",
+   "exit": 0
+  },
+  {
+   "script": "cut -d, -f2- a.csv",
+   "stdout": "sev,count\nhigh,12\nlow,3\nhigh,100\nmedium,7\n",
+   "exit": 0
+  },
+  {
+   "script": "cut -d' ' -f1 k.txt",
+   "stdout": "b\na\nc\na\n",
+   "exit": 0
+  },
+  {
+   "script": "cut -c1-3 w.txt",
+   "stdout": "alp\nbet\ngam\ndel\neps\n",
+   "exit": 0
+  },
+  {
+   "script": "cut -c-2 w.txt",
+   "stdout": "al\nbe\nga\nde\nep\n",
+   "exit": 0
+  },
+  {
+   "script": "cut -d, -f1 --complement a.csv",
+   "stdout": "sev,count\nhigh,12\nlow,3\nhigh,100\nmedium,7\n",
+   "exit": 0
+  },
+  {
+   "script": "cut -d, -f1,2 --output-delimiter=' ' a.csv",
+   "stdout": "host sev\nweb1 high\ndb1 low\nweb2 high\napp1 medium\n",
+   "exit": 0
+  },
+  {
+   "script": "cut -f1 a.csv",
+   "stdout": "host,sev,count\nweb1,high,12\ndb1,low,3\nweb2,high,100\napp1,medium,7\n",
+   "exit": 0
+  },
+  {
+   "script": "cut -s -d: -f2 w.txt",
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "script": "cut -b2-3 w.txt",
+   "stdout": "lp\net\nam\nel\nps\n",
+   "exit": 0
+  },
+  {
+   "script": "head -n -2 w.txt",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "exit": 0
+  },
+  {
+   "script": "head -2 w.txt",
+   "stdout": "alpha\nbeta\n",
+   "exit": 0
+  },
+  {
+   "script": "head -c 5 w.txt",
+   "stdout": "alpha",
+   "exit": 0
+  },
+  {
+   "script": "head -c -3 w.txt",
+   "stdout": "alpha\nbeta\ngamma\ndelta\nepsil",
+   "exit": 0
+  },
+  {
+   "script": "head -n1 s1 s2",
+   "stdout": "==> s1 <==\na\n\n==> s2 <==\nb\n",
+   "exit": 0
+  },
+  {
+   "script": "head -q -n1 s1 s2",
+   "stdout": "a\nb\n",
+   "exit": 0
+  },
+  {
+   "script": "tail -2 w.txt",
+   "stdout": "delta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "tail -n +3 w.txt",
+   "stdout": "gamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "tail -c 4 w.txt",
+   "stdout": "lon\n",
+   "exit": 0
+  },
+  {
+   "script": "tail -c +3 w.txt",
+   "stdout": "pha\nbeta\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "tail -n1 s1 s2",
+   "stdout": "==> s1 <==\nc\n\n==> s2 <==\nd\n",
+   "exit": 0
+  },
+  {
+   "script": "sed -n '2,3p' w.txt",
+   "stdout": "beta\ngamma\n",
+   "exit": 0
+  },
+  {
+   "script": "sed -n '/beta/,/delta/p' w.txt",
+   "stdout": "beta\ngamma\ndelta\n",
+   "exit": 0
+  },
+  {
+   "script": "sed -n '/beta/,+1p' w.txt",
+   "stdout": "beta\ngamma\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/a/A/2' w.txt",
+   "stdout": "alphA\nbeta\ngammA\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/a/A/g;s/e/E/' w.txt",
+   "stdout": "AlphA\nbEtA\ngAmmA\ndEltA\nEpsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed -E 's/([a-z]+)a$/<\\1>/' w.txt",
+   "stdout": "<alph>\n<bet>\n<gamm>\n<delt>\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/\\(al\\)pha/\\1/' w.txt",
+   "stdout": "al\nbeta\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed '1d;$d' w.txt",
+   "stdout": "beta\ngamma\ndelta\n",
+   "exit": 0
+  },
+  {
+   "script": "sed '$!d' w.txt",
+   "stdout": "epsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed -n '$=' w.txt",
+   "stdout": "5\n",
+   "exit": 0
+  },
+  {
+   "script": "sed '2i\\new' w.txt",
+   "stdout": "alpha\nnew\nbeta\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed '2a new' w.txt",
+   "stdout": "alpha\nbeta\nnew\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's|/|_|g' w.txt",
+   "stdout": "alpha\nbeta\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/[/]/_/' w.txt",
+   "stdout": "alpha\nbeta\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/beta/&\\n---/' w.txt",
+   "stdout": "alpha\nbeta\n---\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed '/beta/c\\changed' w.txt",
+   "stdout": "alpha\nchanged\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 'y/abc/xyz/' w.txt",
+   "stdout": "xlphx\nyetx\ngxmmx\ndeltx\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed '0,/a/s//Z/' w.txt",
+   "stdout": "Zlpha\nbeta\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/A/x/I' w.txt",
+   "stdout": "xlpha\nbetx\ngxmma\ndeltx\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/.*/\\U&/' w.txt",
+   "stdout": "ALPHA\nBETA\nGAMMA\nDELTA\nEPSILON\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/a\\|e/_/g' w.txt",
+   "stdout": "_lph_\nb_t_\ng_mm_\nd_lt_\n_psilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed '1~2d' w.txt",
+   "stdout": "beta\ndelta\n",
+   "exit": 0
+  },
+  {
+   "script": "sed -n '2{p;q}' w.txt",
+   "stdout": "beta\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/a\\+/X/' w.txt",
+   "stdout": "Xlpha\nbetX\ngXmma\ndeltX\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed ':a;N;$!ba;s/\\n/,/g' w.txt",
+   "stdout": "alpha,beta,gamma,delta,epsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/|/;/g' t.md",
+   "stdout": "; h ; c ;\n;---;---;\n; x ; 3 ;\nplain a;b text\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/a|b/Z/' t.md",
+   "stdout": "| h | c |\n|---|---|\n| x | 3 |\nplain Z text\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/(x)/y/' w.txt",
+   "stdout": "alpha\nbeta\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "echo 'f(x)' | sed 's/(x)/[&]/'",
+   "stdout": "f[(x)]\n",
+   "exit": 0
+  },
+  {
+   "script": "echo 'a+b' | sed 's/a+b/Z/'",
+   "stdout": "Z\n",
+   "exit": 0
+  },
+  {
+   "script": "echo 'aab' | sed 's/a+b/Z/'",
+   "stdout": "aab\n",
+   "exit": 0
+  },
+  {
+   "script": "tr -d '\\n' < s1",
+   "stdout": "abc",
+   "exit": 0
+  },
+  {
+   "script": "tr a-z A-Z < s1",
+   "stdout": "A\nB\nC\n",
+   "exit": 0
+  },
+  {
+   "script": "tr -s ' ' < k.txt",
+   "stdout": "b 2\na 10\nc 1\na 9\n",
+   "exit": 0
+  },
+  {
+   "script": "tr '\\n' ',' < s1",
+   "stdout": "a,b,c,",
+   "exit": 0
+  },
+  {
+   "script": "tr -cd '0-9\\n' < l.log",
+   "stdout": "2026120110000010005\n2026120111300010006\n2026120209000010007\n",
+   "exit": 0
+  },
+  {
+   "script": "tr '[:lower:]' '[:upper:]' < s1",
+   "stdout": "A\nB\nC\n",
+   "exit": 0
+  },
+  {
+   "script": "uniq -c s1",
+   "stdout": "      1 a\n      1 b\n      1 c\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'a\\na\\nb\\n' | uniq -d",
+   "stdout": "a\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'a\\na\\nb\\n' | uniq -u",
+   "stdout": "b\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'a\\nA\\nb\\n' | uniq -i",
+   "stdout": "a\nb\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '1 a\\n2 a\\n3 b\\n' | uniq -f1",
+   "stdout": "1 a\n3 b\n",
+   "exit": 0
+  },
+  {
+   "script": "comm -12 s1 s2",
+   "stdout": "b\nc\n",
+   "exit": 0
+  },
+  {
+   "script": "comm -23 s1 s2",
+   "stdout": "a\n",
+   "exit": 0
+  },
+  {
+   "script": "comm -13 s1 s2",
+   "stdout": "d\n",
+   "exit": 0
+  },
+  {
+   "script": "comm s1 s2",
+   "stdout": "a\n\t\tb\n\t\tc\n\td\n",
+   "exit": 0
+  },
+  {
+   "script": "join j1 j2",
+   "stdout": "1 one uno\n3 three tres\n",
+   "exit": 0
+  },
+  {
+   "script": "join -a1 j1 j2",
+   "stdout": "1 one uno\n2 two\n3 three tres\n",
+   "exit": 0
+  },
+  {
+   "script": "join -v1 j1 j2",
+   "stdout": "2 two\n",
+   "exit": 0
+  },
+  {
+   "script": "paste -sd, s1",
+   "stdout": "a,b,c\n",
+   "exit": 0
+  },
+  {
+   "script": "paste -s -d, s1",
+   "stdout": "a,b,c\n",
+   "exit": 0
+  },
+  {
+   "script": "paste -d, s1 s2",
+   "stdout": "a,b\nb,c\nc,d\n",
+   "exit": 0
+  },
+  {
+   "script": "paste s1 s2",
+   "stdout": "a\tb\nb\tc\nc\td\n",
+   "exit": 0
+  },
+  {
+   "script": "paste - - < s1",
+   "stdout": "a\tb\nc\t\n",
+   "exit": 0
+  },
+  {
+   "script": "seq 1 2 7",
+   "stdout": "1\n3\n5\n7\n",
+   "exit": 0
+  },
+  {
+   "script": "seq -s, 5",
+   "stdout": "1,2,3,4,5\n",
+   "exit": 0
+  },
+  {
+   "script": "seq -w 8 10",
+   "stdout": "08\n09\n10\n",
+   "exit": 0
+  },
+  {
+   "script": "seq 3 -1 1",
+   "stdout": "3\n2\n1\n",
+   "exit": 0
+  },
+  {
+   "script": "wc -l < w.txt",
+   "stdout": "5\n",
+   "exit": 0
+  },
+  {
+   "script": "wc -w l.log",
+   "stdout": "17 l.log\n",
+   "exit": 0
+  },
+  {
+   "script": "wc -c < w.txt",
+   "stdout": "31\n",
+   "exit": 0
+  },
+  {
+   "script": "wc -L w.txt",
+   "stdout": "7 w.txt\n",
+   "exit": 0
+  },
+  {
+   "script": "nl w.txt",
+   "stdout": "     1\talpha\n     2\tbeta\n     3\tgamma\n     4\tdelta\n     5\tepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "nl -ba s1",
+   "stdout": "     1\ta\n     2\tb\n     3\tc\n",
+   "exit": 0
+  },
+  {
+   "script": "tac s1",
+   "stdout": "c\nb\na\n",
+   "exit": 0
+  },
+  {
+   "script": "rev s1",
+   "stdout": "a\nb\nc\n",
+   "exit": 0
+  },
+  {
+   "script": "fold -w3 w.txt",
+   "stdout": "alp\nha\nbet\na\ngam\nma\ndel\nta\neps\nilo\nn\n",
+   "exit": 0
+  },
+  {
+   "script": "column -t k.txt",
+   "stdout": "b  2\na  10\nc  1\na  9\n",
+   "exit": 0
+  },
+  {
+   "script": "column -s, -t a.csv",
+   "stdout": "host  sev     count\nweb1  high    12\ndb1   low     3\nweb2  high    100\napp1  medium  7\n",
+   "exit": 0
+  },
+  {
+   "script": "xargs -n2 echo < w.txt",
+   "stdout": "alpha beta\ngamma delta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "xargs -I{} echo 'x {}' < s1",
+   "stdout": "x a\nx b\nx c\n",
+   "exit": 0
+  },
+  {
+   "script": "xargs -I{} sh -c 'echo {}-y' < s1",
+   "stdout": "a-y\nb-y\nc-y\n",
+   "exit": 0
+  },
+  {
+   "script": "xargs < s1",
+   "stdout": "a b c\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '' | xargs -r echo none",
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "script": "printf 'a b\\0c\\0' | xargs -0 -n1 echo",
+   "stdout": "a b\nc\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -name '*.md' | sort",
+   "stdout": "dir/f1.md\ndir/sub/deep/f3.md\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -type f -size 0",
+   "stdout": "dir/empty\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -maxdepth 1 | sort",
+   "stdout": "dir\ndir/empty\ndir/f1.md\ndir/sub\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -mindepth 1 -maxdepth 2 -type d | sort",
+   "stdout": "dir/sub\ndir/sub/deep\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -type f -name '*.md' -exec cat {} \\;",
+   "stdout": "x\nz\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -type f -exec wc -l {} + | tail -1 | awk '{print $1}'",
+   "stdout": "3\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -not -name '*.md' -type f | sort",
+   "stdout": "dir/empty\ndir/sub/f2.txt\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir \\( -name '*.md' -o -name '*.txt' \\) | sort",
+   "stdout": "dir/f1.md\ndir/sub/deep/f3.md\ndir/sub/f2.txt\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -name '*.md' -print0 | sort -z | xargs -0 cat",
+   "stdout": "x\nz\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -empty | sort",
+   "stdout": "dir/empty\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -path '*/sub/*' | sort",
+   "stdout": "dir/sub/deep\ndir/sub/deep/f3.md\ndir/sub/f2.txt\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -iname 'F1*'",
+   "stdout": "dir/f1.md\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -name '*.md' -delete; ls dir",
+   "stdout": "empty\nsub\n",
+   "exit": 0
+  },
+  {
+   "script": "date -u -d '2026-12-01' +%s",
+   "stdout": "1796083200\n",
+   "exit": 0
+  },
+  {
+   "script": "date -u -d '2026-12-01 +3 days' +%F",
+   "stdout": "2026-12-04\n",
+   "exit": 0
+  },
+  {
+   "script": "date -u -d @1764583200 +%FT%TZ",
+   "stdout": "2025-12-01T10:00:00Z\n",
+   "exit": 0
+  },
+  {
+   "script": "date -u -d '2026-12-01T10:00:00Z' '+%a %d %b %H:%M'",
+   "stdout": "Tue 01 Dec 10:00\n",
+   "exit": 0
+  },
+  {
+   "script": "date -u -d '1 day ago' +%F | wc -c",
+   "stdout": "11\n",
+   "exit": 0
+  },
+  {
+   "script": "expr 3 + 4",
+   "stdout": "7\n",
+   "exit": 0
+  },
+  {
+   "script": "echo $((7/2)) $((7%3)) $((2**10)) $((0x1f))",
+   "stdout": "3 1 1024 31\n",
+   "exit": 0
+  },
+  {
+   "script": "echo \"scale=2; 7/3\" | bc",
+   "stdout": "",
+   "exit": 127
+  },
+  {
+   "script": "printf '%s\\n' a b c",
+   "stdout": "a\nb\nc\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '%03d|%x|%.2f\\n' 7 255 3.14159",
+   "stdout": "007|ff|3.14\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '%-10s|\\n' ab",
+   "stdout": "ab        |\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '%b' 'a\\tb\\n'",
+   "stdout": "a\tb\n",
+   "exit": 0
+  },
+  {
+   "script": "echo -e 'a\\tb'",
+   "stdout": "a\tb\n",
+   "exit": 0
+  },
+  {
+   "script": "x=hello; echo ${#x} ${x:1:3} ${x/l/L} ${x//l/L} ${x^^} ${x%lo} ${x#he}",
+   "stdout": "5 ell heLlo heLLo HELLO hel llo\n",
+   "exit": 0
+  },
+  {
+   "script": "a=(1 2 3); echo ${a[@]} ${#a[@]} ${a[-1]} ${a[@]:1}",
+   "stdout": "1 2 3 3 3 2 3\n",
+   "exit": 0
+  },
+  {
+   "script": "declare -A m; m[a]=1; m[b]=2; for k in \"${!m[@]}\"; do echo $k ${m[$k]}; done | sort",
+   "stdout": "a 1\nb 2\n",
+   "exit": 0
+  },
+  {
+   "script": "while IFS=, read -r h s c; do echo \"$h=$c\"; done < a.csv",
+   "stdout": "host=count\nweb1=12\ndb1=3\nweb2=100\napp1=7\n",
+   "exit": 0
+  },
+  {
+   "script": "for i in {1..3}; do echo $i; done",
+   "stdout": "1\n2\n3\n",
+   "exit": 0
+  },
+  {
+   "script": "[[ abc =~ b(.) ]] && echo ${BASH_REMATCH[1]}",
+   "stdout": "c\n",
+   "exit": 0
+  },
+  {
+   "script": "[ 3 -gt 2 ] && echo yes",
+   "stdout": "yes\n",
+   "exit": 0
+  },
+  {
+   "script": "case foo.md in *.md) echo md;; esac",
+   "stdout": "md\n",
+   "exit": 0
+  },
+  {
+   "script": "diff -u s1 s2 | tail -n +3",
+   "stdout": "@@ -1,3 +1,3 @@\n-a\n b\n c\n+d\n",
+   "exit": 0
+  },
+  {
+   "script": "diff -q s1 s2",
+   "stdout": "Files s1 and s2 differ\n",
+   "exit": 1
+  },
+  {
+   "script": "cat -n s1",
+   "stdout": "     1\ta\n     2\tb\n     3\tc\n",
+   "exit": 0
+  },
+  {
+   "script": "cat <<< hi",
+   "stdout": "hi\n",
+   "exit": 0
+  },
+  {
+   "script": "basename /a/b.txt .txt",
+   "stdout": "b\n",
+   "exit": 0
+  },
+  {
+   "script": "dirname /a/b.txt",
+   "stdout": "/a\n",
+   "exit": 0
+  },
+  {
+   "script": "md5sum < s1",
+   "stdout": "40c53c58fdafacc83cfff6ee3d2f6d69  -\n",
+   "exit": 0
+  },
+  {
+   "script": "echo -n abc | sha256sum",
+   "stdout": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  -\n",
+   "exit": 0
+  },
+  {
+   "script": "echo -n abc | base64",
+   "stdout": "YWJj\n",
+   "exit": 0
+  },
+  {
+   "script": "echo YWJj | base64 -d",
+   "stdout": "abc",
+   "exit": 0
+  },
+  {
+   "script": "printf abc | xxd -p",
+   "stdout": "",
+   "exit": 127
+  },
+  {
+   "script": "stat -c %s s1",
+   "stdout": "6\n",
+   "exit": 0
+  },
+  {
+   "script": "timeout 5 echo ok",
+   "stdout": "ok\n",
+   "exit": 0
+  },
+  {
+   "script": "mktemp -d >/dev/null && echo ok",
+   "stdout": "ok\n",
+   "exit": 0
+  },
+  {
+   "script": "split -l 2 w.txt part_; ls part_*",
+   "stdout": "part_aa\npart_ab\npart_ac\n",
+   "exit": 0
+  },
+  {
+   "script": "rg -n beta w.txt",
+   "stdout": "2:beta\n",
+   "exit": 0
+  },
+  {
+   "script": "rg -c a w.txt",
+   "stdout": "4\n",
+   "exit": 0
+  },
+  {
+   "script": "rg -o 'ip=(\\S+)' -r '$1' l.log",
+   "stdout": "10.0.0.5\n10.0.0.6\n10.0.0.7\n",
+   "exit": 0
+  },
+  {
+   "script": "rg -i ALPHA w.txt",
+   "stdout": "alpha\n",
+   "exit": 0
+  },
+  {
+   "script": "rg -l x dir | sort",
+   "stdout": "dir/f1.md\n",
+   "exit": 0
+  },
+  {
+   "script": "rg -A1 beta w.txt",
+   "stdout": "beta\ngamma\n",
+   "exit": 0
+  },
+  {
+   "script": "rg '^\\|' t.md",
+   "stdout": "| h | c |\n|---|---|\n| x | 3 |\n",
+   "exit": 0
+  },
+  {
+   "script": "ls dir",
+   "stdout": "empty\nf1.md\nsub\n",
+   "exit": 0
+  },
+  {
+   "script": "ls -1 dir | wc -l",
+   "stdout": "3\n",
+   "exit": 0
+  },
+  {
+   "script": "set -o pipefail; grep zzz w.txt | wc -l; echo rc=$?",
+   "stdout": "0\nrc=1\n",
+   "exit": 0
+  },
+  {
+   "script": "expand -t4 s1",
+   "stdout": "a\nb\nc\n",
+   "exit": 0
+  },
+  {
+   "script": "echo 'a,b' | tr , '\\n'",
+   "stdout": "a\nb\n",
+   "exit": 0
+  },
+  {
+   "script": "egrep 'alpha|beta' w.txt",
+   "stdout": "alpha\nbeta\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'a\\tb\\n' | cut -f2",
+   "stdout": "b\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'k=v\\n' | awk -F= '{print $1\"\\t\"$2}'",
+   "stdout": "k\tv\n",
+   "exit": 0
+  },
+  {
+   "script": "tee out.txt < s1 | wc -l; cat out.txt",
+   "stdout": "3\na\nb\nc\n",
+   "exit": 0
+  },
+  {
+   "script": "cat s1 - < s2",
+   "stdout": "a\nb\nc\nb\nc\nd\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'k 1\\nk 2\\n' > x; printf 'k a\\nk b\\n' > y; join x y",
+   "stdout": "k 1 a\nk 1 b\nk 2 a\nk 2 b\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'b 1\\na 2\\n' > x; join x j1; echo rc=$?",
+   "stdout": "rc=1\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '%b' '\\x41\\0101\\n'",
+   "stdout": "AA\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '%5.1f|%-8s|%+d\\n' 3.14159 ab 5",
+   "stdout": "  3.1|ab      |+5\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '%s,' a b c",
+   "stdout": "a,b,c,",
+   "exit": 0
+  },
+  {
+   "script": "printf '%d\\n' abc; echo rc=$?",
+   "stdout": "0\nrc=1\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '%x %X %o\\n' 255 255 8",
+   "stdout": "ff FF 10\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '%5s|%-5s|\\n' ab cd ef",
+   "stdout": "   ab|cd   |\n   ef|     |\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '%%|%c\\n' hello",
+   "stdout": "%|h\n",
+   "exit": 0
+  },
+  {
+   "script": "printf 'no newline'",
+   "stdout": "no newline",
+   "exit": 0
+  },
+  {
+   "script": "printf '%(%Y)T\\n' 0",
+   "stdout": "1970\n",
+   "exit": 0
+  },
+  {
+   "script": "printf '%s\\n' \"$(printf '%.3f' 2)\"",
+   "stdout": "2.000\n",
+   "exit": 0
+  },
+  {
+   "script": "sed -n '/^---/,/^---/p' <<< $'---\\na: 1\\n---\\nbody'",
+   "stdout": "---\na: 1\n---\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/[^/]*$//' <<< /a/b/c",
+   "stdout": "/a/b/\n",
+   "exit": 0
+  },
+  {
+   "script": "sed -E 's/(^|_)([a-z])/\\U\\2/g' <<< snake_case_name",
+   "stdout": "SnakeCaseName\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/\\bbeta\\b/X/' w.txt",
+   "stdout": "alpha\nX\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed '\\|beta|d' w.txt",
+   "stdout": "alpha\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed '/BETA/Id' w.txt",
+   "stdout": "alpha\ngamma\ndelta\nepsilon\n",
+   "exit": 0
+  },
+  {
+   "script": "sed 's/a//' s1 s2",
+   "stdout": "\nb\nc\nb\nc\nd\n",
+   "exit": 0
+  },
+  {
+   "script": "sed '2,1p' s1",
+   "stdout": "a\nb\nb\nc\n",
+   "exit": 0
+  },
+  {
+   "script": "sed -n '2,$p' s1",
+   "stdout": "b\nc\n",
+   "exit": 0
+  },
+  {
+   "script": "sed '/a/!d' s1",
+   "stdout": "a\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -type f -mtime -1 | sort",
+   "stdout": "dir/empty\ndir/f1.md\ndir/sub/deep/f3.md\ndir/sub/f2.txt\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -type f -mtime +1 | sort",
+   "stdout": "",
+   "exit": 0
+  },
+  {
+   "script": "find dir -mmin -5 -type f | sort",
+   "stdout": "dir/empty\ndir/f1.md\ndir/sub/deep/f3.md\ndir/sub/f2.txt\n",
+   "exit": 0
+  },
+  {
+   "script": "find ./dir -path './dir/sub/*' -name '*.md'",
+   "stdout": "./dir/sub/deep/f3.md\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir/ -name f1.md",
+   "stdout": "dir/f1.md\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -type f,d | wc -l",
+   "stdout": "7\n",
+   "exit": 0
+  },
+  {
+   "script": "find dir -name sub -prune -o -type f -print | sort",
+   "stdout": "dir/empty\ndir/f1.md\n",
+   "exit": 0
+  },
+  {
+   "script": "find nope dir -name f1.md; echo rc=$?",
+   "stdout": "dir/f1.md\nrc=1\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -ow 'a' <<< 'a b a'",
+   "stdout": "a\na\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -c 'a\\|b' s1",
+   "stdout": "2\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -v 'a|b' t.md",
+   "stdout": "| h | c |\n|---|---|\n| x | 3 |\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -o 'a*' <<< 'baab'",
+   "stdout": "aa\n",
+   "exit": 0
+  },
+  {
+   "script": "grep --context=1 beta w.txt",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "exit": 0
+  },
+  {
+   "script": "grep -1 beta w.txt",
+   "stdout": "alpha\nbeta\ngamma\n",
+   "exit": 0
+  },
+  {
+   "script": "grep x dir; echo rc=$?",
+   "stdout": "rc=2\n",
+   "exit": 0
+  },
+  {
+   "script": "grep x w.txt dir/f1.md dir; echo rc=$?",
+   "stdout": "dir/f1.md:x\nrc=2\n",
+   "exit": 0
+  },
+  {
+   "script": "awk '{print FILENAME, FNR, NR}' s1 s2",
+   "stdout": "s1 1 1\ns1 2 2\ns1 3 3\ns2 1 4\ns2 2 5\ns2 3 6\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'FNR==1{print FILENAME}' s1 s2",
+   "stdout": "s1\ns2\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'FILENAME==ARGV[1]{a[$1];next} !($1 in a)' s1 s2",
+   "stdout": "d\n",
+   "exit": 0
+  },
+  {
+   "script": "awk '{print x, $0}' x=5 s1",
+   "stdout": "5 a\n5 b\n5 c\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'BEGIN{while((getline l < \"s1\")>0) print \"got\", l}'",
+   "stdout": "got a\ngot b\ngot c\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'END{print NR}' s1 - < s2",
+   "stdout": "6\n",
+   "exit": 0
+  },
+  {
+   "script": "awk '{print}' nope; echo rc=$?",
+   "stdout": "rc=2\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'BEGIN{print ENVIRON[\"HOME\"]}'",
+   "stdout": "/root\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'BEGIN{FS=\"|\"} {print $2}' t.md",
+   "stdout": " h \n---\n x \nb text\n",
+   "exit": 0
+  },
+  {
+   "script": "awk 'BEGIN{print length(ENVIRON) < 10}'",
+   "stdout": "1\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -c '.id,.missing.x' r.jsonl",
+   "stdout": "1\nnull\n2\nnull\n3\nnull\n4\nnull\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -r '.tags|length' r.jsonl",
+   "stdout": "2\n0\n0\n1\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -c 'select(.host|test(\"web\"))|.id' r.jsonl",
+   "stdout": "1\n3\n4\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -c '[., input] | map(.id)' r.jsonl",
+   "stdout": "[1,2]\n[3,4]\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -n '[limit(3;inputs)]|length' r.jsonl",
+   "stdout": "3\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -rn '[inputs|.host]|unique|.[]' r.jsonl",
+   "stdout": "db1\nweb1\nweb2\n",
+   "exit": 0
+  },
+  {
+   "script": "export ZED=1; jq -n 'env.ZED, $ENV.ZED'",
+   "stdout": "\"1\"\n\"1\"\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -R . s1",
+   "stdout": "\"a\"\n\"b\"\n\"c\"\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -Rs 'split(\"\\n\")|length' s1",
+   "stdout": "4\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -Rn '[inputs]' s1",
+   "stdout": "[\n  \"a\",\n  \"b\",\n  \"c\"\n]\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -cn --argjson a '{\"x\":1}' '$a.x'",
+   "stdout": "1\n",
+   "exit": 0
+  },
+  {
+   "script": "jq -e 'select(false)' d.json; echo rc=$?",
+   "stdout": "rc=4\n",
+   "exit": 0
+  },
+  {
+   "script": "jq '.a[' d.json; echo rc=$?",
+   "stdout": "rc=3\n",
+   "exit": 0
+  },
+  {
+   "script": "jq --bogus . d.json; echo rc=$?",
+   "stdout": "rc=2\n",
+   "exit": 0
+  }
+ ]
+}

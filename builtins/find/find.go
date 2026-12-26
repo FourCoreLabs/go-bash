@@ -1,8 +1,9 @@
 // Package find implements the `find` built-in.
 //
 // Supports the GNU expression language: -name, -iname, -type, -size,
-// -mtime, -newer, -prune, -print, -print0, -not, -and, -or, parens,
-// -exec, -execdir. Honors Context.Limits.MaxGlobOperations.
+// -mtime, -mmin, -newer, -empty, -maxdepth, -mindepth, -prune, -print,
+// -print0, -delete, -not, -and, -or, parens, -exec, -execdir. Numbers
+// take + and - (more than, less than). Honors Context.Limits.MaxGlobOperations.
 package find
 
 import (
@@ -27,10 +28,13 @@ Search for files in a directory hierarchy.
 Operators:
   ( EXPR ) ! EXPR -not EXPR EXPR -a EXPR EXPR -o EXPR EXPR EXPR
 Tests:
-  -name PAT  -iname PAT  -type TYPE  -size N[c|k|M|G]
-  -mtime N  -newer FILE  -path PAT  -ipath PAT
+  -name PAT  -iname PAT  -path PAT  -ipath PAT  -type f|d|l[,...]
+  -size [+-]N[c|k|M|G]  -mtime [+-]DAYS  -mmin [+-]MINUTES  -newer FILE
+  -empty
+Limits:
+  -maxdepth N  -mindepth N
 Actions:
-  -print  -print0  -prune  -exec CMD ;  -execdir CMD ;`
+  -print  -print0  -prune  -delete  -exec CMD ;  -exec CMD {} +  -execdir CMD ;`
 
 // New returns the find command.
 func New() command.Command { return command.Define("find", run) }
@@ -44,14 +48,7 @@ func run(ctx context.Context, args []string, c *command.Context) command.Result 
 			builtinutil.PrintHelp(c.Stdout, helpText)
 			return command.Result{ExitCode: 0}
 		}
-		if strings.HasPrefix(a, "-") && a != "-name" && a != "-iname" && a != "-type" &&
-			a != "-size" && a != "-mtime" && a != "-newer" && a != "-path" && a != "-ipath" &&
-			a != "-print" && a != "-print0" && a != "-prune" && a != "-exec" && a != "-execdir" &&
-			a != "-not" && a != "-and" && a != "-or" && a != "-a" && a != "-o" && a != "-" {
-			// Unknown flag at top level — bail with usage.
-			return builtinutil.UsageError(c.Stderr, usage)
-		}
-		if a == "(" || a == "!" || isPredicate(a) || isAction(a) {
+		if a == "(" || a == "!" || strings.HasPrefix(a, "-") && a != "-" {
 			exprStart = i
 			break
 		}
@@ -61,10 +58,14 @@ func run(ctx context.Context, args []string, c *command.Context) command.Result 
 		paths = []string{"."}
 	}
 	exprArgs := args[exprStart:]
-	p := &parser{tokens: exprArgs}
+	p := &parser{tokens: exprArgs, maxDepth: -1}
 	expr, err := p.parseExpr()
+	if err == nil && p.pos < len(p.tokens) {
+		err = fmt.Errorf("unexpected %q", p.peek())
+	}
 	if err != nil {
-		return builtinutil.Errorf(c.Stderr, "find", 1, "%v", err)
+		_ = builtinutil.Errorf(c.Stderr, "find", 2, "%v", err)
+		return builtinutil.UsageError(c.Stderr, usage)
 	}
 	if expr == nil {
 		expr = &node{kind: nPrint}
@@ -72,43 +73,79 @@ func run(ctx context.Context, args []string, c *command.Context) command.Result 
 		// implicit -print
 		expr = &node{kind: nAnd, left: expr, right: &node{kind: nPrint}}
 	}
-	exit := 0
-	ops := 0
+	w := &walker{c: c, expr: expr, minDepth: p.minDepth, maxDepth: p.maxDepth, childrenFirst: p.deletes}
 	for _, root := range paths {
-		abs := builtinutil.ResolvePath(c.Cwd, root)
-		if err := walk(ctx, c, abs, root, expr, &ops); err != nil {
-			_, _ = fmt.Fprintf(c.Stderr, "find: %v\n", err)
-			exit = 1
+		if err := w.walk(ctx, builtinutil.ResolvePath(c.Cwd, root), root, 0); err != nil {
+			w.fail(err)
+			break
 		}
 	}
-	return command.Result{ExitCode: exit}
+	for _, n := range w.batches {
+		w.runBatch(ctx, n)
+	}
+	return command.Result{ExitCode: w.exit}
 }
 
-func walk(ctx context.Context, c *command.Context, abs, display string, expr *node, ops *int) error {
-	if c.Limits.MaxGlobOperations > 0 && *ops >= c.Limits.MaxGlobOperations {
-		return fmt.Errorf("MaxGlobOperations exceeded")
-	}
-	*ops++
-	fi, err := c.FS.Lstat(abs)
-	if err != nil {
+type walker struct {
+	c                  *command.Context
+	expr               *node
+	minDepth, maxDepth int  // maxDepth -1: no limit
+	childrenFirst      bool // -delete empties a directory before removing it
+	ops                int
+	exit               int
+	batches            []*node // "-exec ... +" actions with collected paths
+}
+
+func (w *walker) fail(err error) {
+	_, _ = fmt.Fprintf(w.c.Stderr, "find: %v\n", err)
+	w.exit = 1
+}
+
+// walk visits one path and what is below it. A path that can't be read is
+// reported and skipped; the returned error stops the whole search.
+func (w *walker) walk(ctx context.Context, abs, display string, depth int) error {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if limit := w.c.Limits.MaxGlobOperations; limit > 0 && w.ops >= limit {
+		return fmt.Errorf("MaxGlobOperations exceeded")
+	}
+	w.ops++
+	fi, err := w.c.FS.Lstat(abs)
+	if err != nil {
+		w.fail(err)
+		return nil
+	}
 	pruned := false
-	_ = eval(ctx, c, expr, abs, display, fi, &pruned)
-	if fi.IsDir() && !pruned {
-		entries, err := c.FS.ReadDir(abs)
+	visit := func() {
+		if depth >= w.minDepth {
+			w.eval(ctx, w.expr, abs, display, fi, &pruned)
+		}
+	}
+	if !w.childrenFirst {
+		visit()
+	}
+	if fi.IsDir() && !pruned && (w.maxDepth < 0 || depth < w.maxDepth) {
+		entries, err := w.c.FS.ReadDir(abs)
 		if err != nil {
-			return err
+			w.fail(err)
 		}
 		for _, e := range entries {
-			childAbs := path.Join(abs, e.Name())
-			childDisp := path.Join(display, e.Name())
-			if err := walk(ctx, c, childAbs, childDisp, expr, ops); err != nil {
+			if err := w.walk(ctx, path.Join(abs, e.Name()), joinDisplay(display, e.Name()), depth+1); err != nil {
 				return err
 			}
 		}
 	}
+	if w.childrenFirst {
+		visit()
+	}
 	return nil
+}
+
+// joinDisplay keeps the starting point as it was written: "find ." prints
+// "./a", which -path './x/*' patterns rely on.
+func joinDisplay(dir, name string) string {
+	return strings.TrimSuffix(dir, "/") + "/" + name
 }
 
 // ---- Expression AST ----
@@ -126,6 +163,10 @@ const (
 	nIPath
 	nPrint
 	nPrint0
+	nEmpty
+	nMmin
+	nTrue // -maxdepth and -mindepth, which act on the whole walk
+	nDelete
 	nPrune
 	nExec
 	nExecdir
@@ -138,15 +179,20 @@ type node struct {
 	kind     nodeKind
 	str      string
 	num      int64
+	sign     byte // '+' more than num, '-' less than, 0 exactly
 	suffix   byte // for -size
 	execArgs []string
+	batch    bool     // -exec ... +
+	found    []string // paths collected for the batch
 	left     *node
 	right    *node
 }
 
 type parser struct {
-	tokens []string
-	pos    int
+	tokens             []string
+	pos                int
+	minDepth, maxDepth int
+	deletes            bool
 }
 
 func (p *parser) peek() string {
@@ -244,29 +290,49 @@ func (p *parser) parsePrimary() (*node, error) {
 	case "-ipath":
 		return &node{kind: nIPath, str: p.next()}, nil
 	case "-type":
-		return &node{kind: nType, str: p.next()}, nil
+		kinds := p.next()
+		for _, k := range strings.Split(kinds, ",") {
+			if k != "f" && k != "d" && k != "l" {
+				return nil, fmt.Errorf("-type %q: use f, d or l", kinds)
+			}
+		}
+		return &node{kind: nType, str: kinds}, nil
 	case "-size":
 		s := p.next()
-		if s == "" {
-			return nil, fmt.Errorf("-size requires argument")
-		}
 		suffix := byte(0)
-		if last := s[len(s)-1]; last < '0' || last > '9' {
-			suffix = last
+		if s != "" && (s[len(s)-1] < '0' || s[len(s)-1] > '9') {
+			suffix = s[len(s)-1]
 			s = s[:len(s)-1]
+			if strings.IndexByte("bckMG", suffix) < 0 {
+				return nil, fmt.Errorf("-size unit %q: use c, k, M or G", suffix)
+			}
 		}
-		n, err := strconv.ParseInt(s, 10, 64)
+		n, err := numberNode(nSize, t, s)
 		if err != nil {
 			return nil, err
 		}
-		return &node{kind: nSize, num: n, suffix: suffix}, nil
+		n.suffix = suffix
+		return n, nil
 	case "-mtime":
-		s := p.next()
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
-			return nil, err
+		return numberNode(nMtime, t, p.next())
+	case "-mmin":
+		return numberNode(nMmin, t, p.next())
+	case "-maxdepth", "-mindepth":
+		n, err := strconv.Atoi(p.next())
+		if err != nil || n < 0 {
+			return nil, fmt.Errorf("%s takes a number", t)
 		}
-		return &node{kind: nMtime, num: n}, nil
+		if t == "-maxdepth" {
+			p.maxDepth = n
+		} else {
+			p.minDepth = n
+		}
+		return &node{kind: nTrue}, nil
+	case "-empty":
+		return &node{kind: nEmpty}, nil
+	case "-delete":
+		p.deletes = true
+		return &node{kind: nDelete}, nil
 	case "-newer":
 		return &node{kind: nNewer, str: p.next()}, nil
 	case "-print":
@@ -288,30 +354,31 @@ func (p *parser) parseExec(k nodeKind) (*node, error) {
 	for {
 		t := p.next()
 		if t == "" {
-			return nil, fmt.Errorf("-exec missing ;")
+			return nil, fmt.Errorf(`-exec needs a terminating \\; or +`)
 		}
 		if t == ";" {
 			break
+		}
+		if t == "+" && k == nExec && len(as) > 0 && as[len(as)-1] == "{}" {
+			return &node{kind: k, execArgs: as[:len(as)-1], batch: true}, nil
 		}
 		as = append(as, t)
 	}
 	return &node{kind: k, execArgs: as}, nil
 }
 
-func isPredicate(s string) bool {
-	switch s {
-	case "-name", "-iname", "-type", "-size", "-mtime", "-newer", "-path", "-ipath":
-		return true
+func numberNode(k nodeKind, test, s string) (*node, error) {
+	n := &node{kind: k}
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		n.sign = s[0]
+		s = s[1:]
 	}
-	return false
-}
-
-func isAction(s string) bool {
-	switch s {
-	case "-print", "-print0", "-prune", "-exec", "-execdir", "-not", "-and", "-or", "-a", "-o":
-		return true
+	num, err := strconv.ParseUint(s, 10, 63)
+	if err != nil {
+		return nil, fmt.Errorf("%s takes a number, or +N or -N", test)
 	}
-	return false
+	n.num = int64(num)
+	return n, nil
 }
 
 func containsAction(n *node) bool {
@@ -319,36 +386,51 @@ func containsAction(n *node) bool {
 		return false
 	}
 	switch n.kind {
-	case nPrint, nPrint0, nExec, nExecdir:
+	case nPrint, nPrint0, nExec, nExecdir, nDelete:
 		return true
 	}
 	return containsAction(n.left) || containsAction(n.right)
 }
 
-func eval(ctx context.Context, c *command.Context, n *node, abs, display string, fi os.FileInfo, pruned *bool) bool {
+func (w *walker) eval(ctx context.Context, n *node, abs, display string, fi os.FileInfo, pruned *bool) bool {
+	c := w.c
 	if n == nil {
 		return true
 	}
 	switch n.kind {
 	case nName:
-		ok, _ := path.Match(n.str, fi.Name())
+		ok, _ := path.Match(n.str, path.Base(display))
 		return ok
 	case nIName:
-		ok, _ := path.Match(strings.ToLower(n.str), strings.ToLower(fi.Name()))
+		ok, _ := path.Match(strings.ToLower(n.str), strings.ToLower(path.Base(display)))
 		return ok
 	case nPath:
-		ok, _ := path.Match(n.str, display)
-		return ok
+		return matchPath(n.str, display)
 	case nIPath:
-		ok, _ := path.Match(strings.ToLower(n.str), strings.ToLower(display))
-		return ok
+		return matchPath(strings.ToLower(n.str), strings.ToLower(display))
 	case nType:
 		return matchType(n.str, fi)
 	case nSize:
 		return matchSize(n, fi)
 	case nMtime:
-		days := int64(time.Since(fi.ModTime()).Hours() / 24)
-		return matchN(days, n.num)
+		return n.matchN(int64(time.Since(fi.ModTime()).Hours() / 24))
+	case nMmin:
+		// Minutes round up, as in GNU: -mmin -5 is the last five minutes.
+		return n.matchN(int64((time.Since(fi.ModTime()) + time.Minute - 1) / time.Minute))
+	case nEmpty:
+		if fi.IsDir() {
+			entries, err := c.FS.ReadDir(abs)
+			return err == nil && len(entries) == 0
+		}
+		return fi.Mode().IsRegular() && fi.Size() == 0
+	case nTrue:
+		return true
+	case nDelete:
+		if err := c.FS.Remove(abs); err != nil {
+			w.fail(err)
+			return false
+		}
+		return true
 	case nNewer:
 		ref, err := c.FS.Stat(builtinutil.ResolvePath(c.Cwd, n.str))
 		if err != nil {
@@ -366,33 +448,45 @@ func eval(ctx context.Context, c *command.Context, n *node, abs, display string,
 		*pruned = true
 		return true
 	case nExec, nExecdir:
-		return runExec(ctx, c, n, abs, display)
-	case nNot:
-		return !eval(ctx, c, n.left, abs, display, fi, pruned)
-	case nAnd:
-		if !eval(ctx, c, n.left, abs, display, fi, pruned) {
-			return false
-		}
-		return eval(ctx, c, n.right, abs, display, fi, pruned)
-	case nOr:
-		if eval(ctx, c, n.left, abs, display, fi, pruned) {
+		if n.batch {
+			if n.found == nil {
+				w.batches = append(w.batches, n)
+			}
+			n.found = append(n.found, display)
 			return true
 		}
-		return eval(ctx, c, n.right, abs, display, fi, pruned)
+		return runExec(ctx, c, n, abs, display)
+	case nNot:
+		return !w.eval(ctx, n.left, abs, display, fi, pruned)
+	case nAnd:
+		if !w.eval(ctx, n.left, abs, display, fi, pruned) {
+			return false
+		}
+		return w.eval(ctx, n.right, abs, display, fi, pruned)
+	case nOr:
+		if w.eval(ctx, n.left, abs, display, fi, pruned) {
+			return true
+		}
+		return w.eval(ctx, n.right, abs, display, fi, pruned)
 	}
 	return false
 }
 
-func matchType(t string, fi os.FileInfo) bool {
-	switch t {
-	case "f":
-		return fi.Mode().IsRegular()
-	case "d":
-		return fi.IsDir()
-	case "l":
-		return fi.Mode()&iofs.ModeSymlink != 0
+func matchType(kinds string, fi os.FileInfo) bool {
+	for _, k := range strings.Split(kinds, ",") {
+		if k == "f" && fi.Mode().IsRegular() || k == "d" && fi.IsDir() || k == "l" && fi.Mode()&iofs.ModeSymlink != 0 {
+			return true
+		}
 	}
 	return false
+}
+
+// matchPath matches a whole path; unlike in a shell glob, * and ? also match
+// a slash.
+func matchPath(pattern, name string) bool {
+	hide := strings.NewReplacer("/", "\x00")
+	ok, _ := path.Match(hide.Replace(pattern), hide.Replace(name))
+	return ok
 }
 
 func matchSize(n *node, fi os.FileInfo) bool {
@@ -411,12 +505,25 @@ func matchSize(n *node, fi os.FileInfo) bool {
 		div = 512
 	}
 	blocks := (size + div - 1) / div
-	return matchN(blocks, n.num)
+	return n.matchN(blocks)
 }
 
-// matchN matches a value against a "+N", "-N" or "N" target.
-func matchN(value, target int64) bool {
-	return value == target
+func (n *node) matchN(value int64) bool {
+	switch n.sign {
+	case '+':
+		return value > n.num
+	case '-':
+		return value < n.num
+	}
+	return value == n.num
+}
+
+// runBatch runs "-exec CMD {} +" once over every path it collected.
+func (w *walker) runBatch(ctx context.Context, n *node) {
+	args := append(append([]string{}, n.execArgs...), n.found...)
+	if !runExec(ctx, w.c, &node{kind: nExec, execArgs: args}, "", "{}") {
+		w.exit = 1
+	}
 }
 
 func runExec(ctx context.Context, c *command.Context, n *node, abs, display string) bool {

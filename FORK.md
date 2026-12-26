@@ -57,6 +57,12 @@ Upstream mark3labs/go-bash **`a055aa7`** (v0.1.0), imported without history.
   recover in `Define`, plus a sort key-range guard. Panics in shell goroutines
   (pipeline stages, background jobs) are contained by the sh fork's
   `recoverStage`.
+* `builtins/awk`: `ENVIRON` holds the script's environment. Upstream gave it
+  the host process's, because goawk falls back to `os.Environ()`. `$HOME` had
+  the same fallback in the sh fork, so `bash.go` always sets it.
+* `sort`, `jq`, `grep`, `sed`, `find`, `join`, `printf`, `awk`, `wc` and smaller
+  commands: results match GNU, and an option that is not supported is named
+  in the error. `gnu_idioms_test.go` holds the recorded GNU output.
 
 ## Known limitations on Windows
 

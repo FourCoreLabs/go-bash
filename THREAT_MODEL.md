@@ -226,7 +226,7 @@ not ported because the host language does not require them.** See §8.
 
 | Vector | Description | Defense | Files |
 |---|---|---|---|
-| `os.Environ()` leak | Script reads `$PATH`, secrets from host env | `Bash.Env` is a private map seeded from `BashOptions.Env`; `os.Environ()` is NOT inherited. The runtime sets `$PATH` to `/usr/bin:/bin` by default | `bash.go` |
+| `os.Environ()` leak | Script reads `$PATH`, secrets from host env | `Bash.Env` is a private map seeded from `BashOptions.Env`; `os.Environ()` is NOT inherited. The runtime sets `$PATH` to `/usr/bin:/bin` and `$HOME` to `/home/user` by default. `awk` always receives the script's own environment, because goawk reads `os.Environ()` when it is given none. Regression test: `TestScriptsCannotReachTheHost` | `bash.go`, `builtins/awk/awk.go` |
 | `os.Args` leak | Script reads CLI args of host process | Bash env doesn't expose `os.Args`; the CLI's argv only seeds the script context, not the script's `$0`/`$@` | `cmd/gobash/main.go` |
 | `os.Executable()` leak | Reveal Go binary path | Not exposed to scripts | Architecture |
 | Real path disclosure via errors | FS error with real path | `realfs.SanitizeError` strips the root prefix before the error bubbles out | `fs/realfs/realfs.go` |

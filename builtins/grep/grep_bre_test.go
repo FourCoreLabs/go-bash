@@ -11,8 +11,7 @@ import (
 )
 
 // TestBasicRegexEscapes pins how basic mode (plain grep) reads GNU BRE
-// escapes, and that the bare forms keep their RE2 meaning (the
-// tolerant choice recorded in DECISIONS.md, "grep basic mode").
+// escapes and bare operators (DECISIONS.md, "grep basic mode").
 func TestBasicRegexEscapes(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -49,9 +48,26 @@ func TestBasicRegexEscapes(t *testing.T) {
 		{"anchored leading plus", "+1\n1+\n", nil, []string{`^\+`}, "+1\n", 0},
 		{"malformed interval", "a{x\nax\n", nil, []string{`a\{x`}, "a{x\n", 0},
 
-		// Bare forms keep today's RE2 meaning.
+		// Bare operators match under both readings.
 		{"bare alternation", "a\nb\nc\n", nil, []string{"a|b"}, "a\nb\n", 0},
-		{"bare group plus", "ab\nabab\n(ab)+\n", nil, []string{"-x", "(ab)+"}, "ab\nabab\n", 0},
+		{"bare group plus", "ab\nabab\n(ab)+\n", nil, []string{"-x", "(ab)+"}, "ab\nabab\n(ab)+\n", 0},
+		{"bare parens are text too", "exec(cmd)\nexeccmd\nexec\n", nil, []string{"exec(cmd)"}, "exec(cmd)\nexeccmd\n", 0},
+		{"unbalanced paren is text", "Invoke(x)\nInvoke\n", nil, []string{"Invoke("}, "Invoke(x)\n", 0},
+		{"table border", "| a |\nb | c\n", nil, []string{"^|"}, "| a |\n", 0},
+		{"spaced bar", "a | b\na b\na|b\n", nil, []string{" | "}, "a | b\n", 0},
+		{"table cell", "| web1 | 3 |\n| web2 | 1 |\n", nil, []string{"| web1 |"}, "| web1 | 3 |\n", 0},
+		{"word anchors", "a cat sat\nconcat\n", nil, []string{`\<cat\>`}, "a cat sat\n", 0},
+		{"word anchors -E", "a cat sat\nconcat\n", nil, []string{"-E", `\<cat\>`}, "a cat sat\n", 0},
+
+		// -w and \K print only what they keep.
+		{"-ow", "a b a\nab\n", nil, []string{"-ow", "[ab]"}, "a\nb\na\n", 0},
+		{"-oP keep", "ip=10.0.0.5 ip=10.0.0.6\n", nil, []string{"-oP", `ip=\K[0-9.]+`}, "10.0.0.5\n10.0.0.6\n", 0},
+		{"lookbehind is refused", "a\n", nil, []string{"-oP", `(?<=a)b`}, "", 2},
+
+		// Glued values and -m.
+		{"-m1", "a1\nb\na2\n", nil, []string{"-m1", "a"}, "a1\n", 0},
+		{"-m keeps context", "a1\nb\na2\nc\n", nil, []string{"-m1", "-A2", "a"}, "a1\nb\na2\n", 0},
+		{"-vxFf", "a\nb\nab\n", map[string]string{"/p": "a\n"}, []string{"-vxFf", "/p"}, "b\nab\n", 0},
 
 		// Other modes are untouched.
 		{"-E bare", "a\nb\nc\n", nil, []string{"-E", "a|b"}, "a\nb\n", 0},

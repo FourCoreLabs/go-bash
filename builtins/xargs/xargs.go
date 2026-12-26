@@ -27,12 +27,14 @@ Run COMMAND with arguments built from input.
   -0, --null            input items are NUL-terminated, not whitespace
   -n, --max-args=N      use at most N arguments per command line
   -I REPL               replace occurrences of REPL with input
+  -r, --no-run-if-empty do not run COMMAND when there is no input
   -P, --max-procs=N     run up to N processes (goroutines) at a time
   -d, --delimiter=DELIM use DELIM as item delimiter
   -a FILE               read items from FILE instead of standard input`
 
 type opts struct {
 	nul       bool
+	skipEmpty bool
 	maxArgs   int
 	replace   string
 	parallel  int
@@ -48,6 +50,7 @@ func run(ctx context.Context, args []string, c *command.Context) command.Result 
 	var o opts
 	o.parallel = 1
 	var cmdArgs []string
+	args = builtinutil.ExpandShortOptions(args, "nIPda", true, "--max-args", "--max-procs", "--delimiter")
 	i := 1
 	for ; i < len(args); i++ {
 		a := args[i]
@@ -55,6 +58,8 @@ func run(ctx context.Context, args []string, c *command.Context) command.Result 
 		case a == "--help":
 			builtinutil.PrintHelp(c.Stdout, helpText)
 			return command.Result{ExitCode: 0}
+		case a == "-r", a == "--no-run-if-empty":
+			o.skipEmpty = true
 		case a == "-0", a == "--null":
 			o.nul = true
 		case a == "-n", a == "--max-args":
@@ -86,12 +91,12 @@ func run(ctx context.Context, args []string, c *command.Context) command.Result 
 				return builtinutil.UsageError(c.Stderr, usage)
 			}
 			i++
-			if len(args[i]) > 0 {
-				o.delim = args[i][0]
+			if d := delimiter(args[i]); len(d) > 0 {
+				o.delim = d[0]
 			}
 			o.useDelim = true
 		case strings.HasPrefix(a, "--delimiter="):
-			s := strings.TrimPrefix(a, "--delimiter=")
+			s := delimiter(strings.TrimPrefix(a, "--delimiter="))
 			if len(s) > 0 {
 				o.delim = s[0]
 			}
@@ -107,7 +112,7 @@ func run(ctx context.Context, args []string, c *command.Context) command.Result 
 			cmdArgs = append(cmdArgs, args[i:]...)
 			goto run
 		case strings.HasPrefix(a, "-") && len(a) > 1 && a != "-":
-			return builtinutil.UsageError(c.Stderr, usage)
+			return builtinutil.UnknownOption(c.Stderr, a, usage)
 		default:
 			cmdArgs = append(cmdArgs, args[i:]...)
 			goto run
@@ -144,6 +149,9 @@ run:
 	if err != nil {
 		return builtinutil.Errorf(c.Stderr, "xargs", 1, "read: %v", err)
 	}
+	if o.skipEmpty && len(items) == 0 {
+		return command.Result{}
+	}
 	// Build groups
 	groups := buildGroups(cmdArgs, items, &o)
 	// Run with goroutine bounded parallelism
@@ -175,6 +183,14 @@ run:
 	}
 	wg.Wait()
 	return command.Result{ExitCode: exit}
+}
+
+// delimiter reads a -d value, where GNU xargs accepts C escapes.
+func delimiter(s string) string {
+	if s == `\n` {
+		return "\n"
+	}
+	return builtinutil.FieldDelimiter(s)
 }
 
 // lockedWriter serializes writes from multiple goroutines.

@@ -39,6 +39,7 @@ func New() command.Command { return command.Define("head", run) }
 func run(_ context.Context, args []string, c *command.Context) command.Result {
 	o := opts{mode: 'n', count: 10}
 	var files []string
+	args = builtinutil.ExpandShortOptions(args, "nc", false, "--lines", "--bytes")
 	i := 1
 	for ; i < len(args); i++ {
 		a := args[i]
@@ -84,7 +85,7 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 				return builtinutil.Errorf(c.Stderr, "head", 1, "invalid count")
 			}
 		case strings.HasPrefix(a, "-") && len(a) > 1:
-			return builtinutil.UsageError(c.Stderr, usage)
+			return builtinutil.UnknownOption(c.Stderr, a, usage)
 		default:
 			files = append(files, a)
 		}

@@ -1,6 +1,10 @@
 package grep
 
-import stdstrings "strings"
+import (
+	"fmt"
+	"regexp"
+	stdstrings "strings"
+)
 
 // breToRE2 rewrites a GNU basic regular expression into RE2 syntax.
 //
@@ -12,21 +16,21 @@ import stdstrings "strings"
 //	\+  -> +       one or more
 //	\?  -> ?       zero or one
 //
-// Everything else passes through unchanged, so the bare forms (`|`,
-// `(`, `)`, `{`, `+`, `?`) keep the RE2 meaning they have always had
-// here instead of the strict-BRE literal one (see DECISIONS.md, "grep
-// basic mode"). Other escapes are copied as a pair, which keeps `\\`
-// a literal backslash and leaves `\.`, `\[`, `\w` and friends alone.
+// \< and \> become \b. The bare forms (`|`, `(`, `)`, `{`, `+`, `?`) are
+// literal when strict is set, as GNU has them, and keep their RE2 meaning
+// otherwise; see basicPattern for which reading grep uses. Other escapes are
+// copied as a pair, which keeps `\\` a literal backslash and leaves `\.`,
+// `\[`, `\w` and friends alone.
 //
 // Bracket expressions are copied verbatim: an escape inside `[...]`
 // is never translated. RE2 still reads `\` inside brackets as an
 // escape (POSIX makes it literal); that is kept so `[\d]` or `[^\]]`
 // mean what they meant before.
 //
-// Where an operator has nothing to repeat (start of the pattern or of
+// Where an escaped operator has nothing to repeat (start of the pattern or of
 // a group/alternative), `\+`, `\?` and `\{` stay literal, as GNU does.
 // A `\{` that does not open a well-formed interval also stays literal.
-func breToRE2(p string) string {
+func breToRE2(p string, strict bool) string {
 	var b stdstrings.Builder
 	b.Grow(len(p))
 	atStart := true // no atom yet that an operator could repeat
@@ -62,11 +66,18 @@ func breToRE2(p string) string {
 					b.WriteString(`\{`)
 				}
 				atStart = false
+			case '<', '>':
+				b.WriteString(`\b`)
 			default:
 				b.WriteByte('\\')
 				b.WriteByte(next)
 				atStart = false
 			}
+		case strict && stdstrings.IndexByte("|(){+?", ch) >= 0:
+			b.WriteByte('\\')
+			b.WriteByte(ch)
+			i++
+			atStart = false
 		case ch == '|' || ch == '(':
 			b.WriteByte(ch)
 			i++
@@ -81,6 +92,118 @@ func breToRE2(p string) string {
 		}
 	}
 	return b.String()
+}
+
+// basicPattern compiles a basic-mode pattern to RE2.
+//
+// Bare operators are ambiguous in practice: GNU makes them literal, yet
+// `grep 'a|b'` is often written for "a or b". A search that silently misses is
+// the worse error, so a pattern with bare operators matches under either
+// reading: 'exec(cmd)' finds "exec(cmd)" and 'a|b' finds a or b.
+//
+// Only the literal reading is used when the operator one is not a sensible
+// regular expression: it doesn't compile ('Invoke('), or a `|` has nothing or
+// only blanks beside it. '^|' and ' | ' are table borders; read as
+// alternation they match nearly every line.
+func basicPattern(p string) string {
+	loose, strict := breToRE2(p, false), breToRE2(p, true)
+	if loose == strict {
+		return loose
+	}
+	if _, err := regexp.Compile(loose); err != nil || blankAlternative(p) {
+		return strict
+	}
+	return "(?:" + strict + "|" + loose + ")"
+}
+
+func blankAlternative(p string) bool {
+	start, blank := 0, false
+	branch := func(end int) {
+		blank = blank || stdstrings.Trim(p[start:end], "^$ \t") == ""
+	}
+	alternatives := 1
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case '[':
+			i = bracketEnd(p, i) - 1
+		case '\\':
+			i++
+		case '|':
+			alternatives++
+			branch(i)
+			start = i + 1
+			if i > 0 && i+1 < len(p) && p[i-1] == ' ' && p[i+1] == ' ' {
+				return true
+			}
+		}
+	}
+	branch(len(p))
+	return alternatives > 1 && blank
+}
+
+// wordAnchors turns GNU's \< and \> into \b. RE2 reads them as literal angle
+// brackets, which silently match nothing.
+func wordAnchors(p string) string {
+	if !stdstrings.Contains(p, `\<`) && !stdstrings.Contains(p, `\>`) {
+		return p
+	}
+	var b stdstrings.Builder
+	for i := 0; i < len(p); i++ {
+		if p[i] == '[' {
+			end := bracketEnd(p, i)
+			b.WriteString(p[i:end])
+			i = end - 1
+			continue
+		}
+		if p[i] == '\\' && i+1 < len(p) {
+			i++
+			if p[i] == '<' || p[i] == '>' {
+				b.WriteString(`\b`)
+				continue
+			}
+			b.WriteByte('\\')
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
+}
+
+const (
+	matchGroupName = "gobash_match"
+	matchGroup     = "(?P<" + matchGroupName + ">"
+)
+
+// keepOut implements Perl's \K, which leaves the text before it out of the
+// match, by capturing what follows it. RE2 has no \K.
+func keepOut(p string) (string, error) {
+	at, depth, alternation := -1, 0, false
+	for i := 0; i < len(p); i++ {
+		switch p[i] {
+		case '[':
+			i = bracketEnd(p, i) - 1
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case '|':
+			alternation = alternation || depth == 0
+		case '\\':
+			if i+1 < len(p) && p[i+1] == 'K' {
+				if at >= 0 || depth > 0 {
+					return "", fmt.Errorf(`\K is supported once, outside groups`)
+				}
+				at = i
+			}
+			i++
+		}
+	}
+	if at < 0 {
+		return p, nil
+	}
+	if alternation {
+		return "", fmt.Errorf(`\K with a top-level | is not supported; put the alternatives in a group`)
+	}
+	return p[:at] + matchGroup + p[at+2:] + ")", nil
 }
 
 // bracketEnd returns the index just past the bracket expression that

@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	stdstrings "strings"
+	"unicode/utf8"
 
 	"github.com/FourCoreLabs/go-bash/command"
 	"github.com/FourCoreLabs/go-bash/internal/builtinutil"
@@ -170,15 +171,16 @@ run:
 	if len(files) == 0 {
 		files = []string{"-"}
 	}
-	var inBuf bytes.Buffer
+	var lines []string
 	for _, f := range files {
 		data, err := readVFS(c, f)
 		if err != nil {
 			return builtinutil.Errorf(c.Stderr, "sed", 2, "%s: %v", f, err)
 		}
-		inBuf.Write(data)
+		// A file without a final newline must not join its last line to the
+		// next file's first.
+		lines = append(lines, splitLines(data)...)
 	}
-	lines := splitLines(inBuf.Bytes())
 
 	st := &state{
 		prog:        prog,
@@ -229,7 +231,7 @@ type address struct {
 	// kind: lineNum / dollar / regex / none
 	kind addrKind
 	num  int64
-	re   *regexp.Regexp
+	re   *regexp.Regexp // nil: the last regex used
 }
 
 type addrKind int
@@ -239,6 +241,7 @@ const (
 	aLine
 	aDollar
 	aRegex
+	aOffset // "+N" as a second address: N lines after the first
 )
 
 type addrSpec struct {
@@ -274,6 +277,7 @@ type compiler struct {
 	src      string
 	pos      int
 	extended bool
+	hasRegex bool // a regex came before this point in the script
 	prog     *program
 }
 
@@ -488,12 +492,21 @@ func (c *compiler) parseAddrSpec() (addrSpec, error) {
 	spec.a1 = a1
 	if c.pos < len(c.src) && c.src[c.pos] == ',' {
 		c.pos++
+		c.skipWS()
+		if c.pos+1 < len(c.src) && c.src[c.pos] == '+' && c.src[c.pos+1] >= '0' && c.src[c.pos+1] <= '9' {
+			c.pos++
+			spec.a2 = &address{kind: aOffset, num: c.readNumber()}
+			return spec, nil
+		}
 		a2, ok2, err := c.parseAddress()
 		if err != nil {
 			return spec, err
 		}
 		if !ok2 {
 			return spec, fmt.Errorf("missing second address")
+		}
+		if a1.kind == aLine && a1.num == 0 && a2.kind != aRegex {
+			return spec, fmt.Errorf("address 0 needs a regex as the second address")
 		}
 		spec.a2 = a2
 	} else if c.pos < len(c.src) && c.src[c.pos] == '~' && a1.kind == aLine {
@@ -516,13 +529,21 @@ func (c *compiler) parseAddress() (*address, bool, error) {
 	case ch == '$':
 		c.pos++
 		return &address{kind: aDollar}, true, nil
-	case ch == '/':
+	case ch == '/', ch == '\\' && c.pos+1 < len(c.src):
+		if ch == '\\' { // \cREGEXc picks its own delimiter
+			c.pos++
+			ch = c.src[c.pos]
+		}
 		c.pos++
-		pat, err := c.readUntil('/')
+		pat, err := c.readRegex(ch)
 		if err != nil {
 			return nil, false, err
 		}
-		re, err := c.compileRegex(pat)
+		fold := c.pos < len(c.src) && c.src[c.pos] == 'I'
+		if fold {
+			c.pos++
+		}
+		re, err := c.compileRegex(pat, fold)
 		if err != nil {
 			return nil, false, err
 		}
@@ -540,10 +561,23 @@ func (c *compiler) readNumber() int64 {
 	return n
 }
 
-func (c *compiler) readUntil(delim byte) (string, error) {
+// readRegex reads a pattern up to delim. Inside a bracket expression the
+// delimiter is an ordinary character: s/[^/]*$//.
+func (c *compiler) readRegex(delim byte) (string, error) { return c.read(delim, true) }
+
+func (c *compiler) readUntil(delim byte) (string, error) { return c.read(delim, false) }
+
+func (c *compiler) read(delim byte, regex bool) (string, error) {
 	var b stdstrings.Builder
 	for c.pos < len(c.src) {
 		ch := c.src[c.pos]
+		if regex && ch == '[' {
+			if end := bracketEnd(c.src, c.pos); end > 0 {
+				b.WriteString(c.src[c.pos:end])
+				c.pos = end
+				continue
+			}
+		}
 		if ch == '\\' && c.pos+1 < len(c.src) {
 			next := c.src[c.pos+1]
 			if next == delim {
@@ -569,37 +603,82 @@ func (c *compiler) readUntil(delim byte) (string, error) {
 	return "", fmt.Errorf("unterminated regex")
 }
 
-func (c *compiler) compileRegex(pat string) (*regexp.Regexp, error) {
-	if !c.extended {
-		// Convert BRE-ish to RE2: just compile as-is. BRE differences
-		// (`\(`/`\)` vs `(`/`)`, etc.) are not strictly emulated.
-		pat = breToErb(pat)
+// bracketEnd returns the index past the bracket expression opening at s[i], or
+// 0 when it doesn't close on the same line.
+func bracketEnd(s string, i int) int {
+	j := i + 1
+	if j < len(s) && s[j] == '^' {
+		j++
+	}
+	if j < len(s) && s[j] == ']' {
+		j++
+	}
+	for j < len(s) && s[j] != '\n' {
+		switch {
+		case s[j] == '\\' && j+1 < len(s):
+			j += 2
+		case stdstrings.HasPrefix(s[j:], "[:"):
+			k := stdstrings.Index(s[j+2:], ":]")
+			if k < 0 {
+				return 0
+			}
+			j += k + 4
+		case s[j] == ']':
+			return j + 1
+		default:
+			j++
+		}
+	}
+	return 0
+}
+
+// compileRegex returns nil for an empty pattern, which means the last regex
+// used.
+func (c *compiler) compileRegex(pat string, fold bool) (*regexp.Regexp, error) {
+	if pat == "" {
+		if !c.hasRegex {
+			return nil, fmt.Errorf("no previous regular expression")
+		}
+		return nil, nil
+	}
+	c.hasRegex = true
+	pat = toRE2(pat, c.extended)
+	if fold {
+		pat = "(?i)" + pat
 	}
 	return regexp.Compile(pat)
 }
 
-// breToErb converts a few BRE escapes to RE2 syntax. This is a
-// best-effort shim — full BRE→ERE conversion is out of scope.
-func breToErb(s string) string {
+// toRE2 rewrites a sed pattern to RE2. In a basic pattern the bare operators
+// are literal and the escaped ones operate; \< and \> are word boundaries in
+// both kinds.
+func toRE2(s string, extended bool) string {
 	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
 		ch := s[i]
-		if ch == '\\' && i+1 < len(s) {
-			next := s[i+1]
-			switch next {
-			case '(', ')', '|', '{', '}', '+', '?':
-				out = append(out, next)
-				i++
+		if ch == '[' {
+			if end := bracketEnd(s, i); end > 0 {
+				out = append(out, s[i:end]...)
+				i = end - 1
 				continue
 			}
 		}
-		switch ch {
-		case '(', ')', '{', '}', '+', '?':
-			// In BRE these are literals.
-			out = append(out, '\\', ch)
-		default:
-			out = append(out, ch)
+		if ch == '\\' && i+1 < len(s) {
+			i++
+			switch next := s[i]; {
+			case next == '<' || next == '>':
+				out = append(out, `\b`...)
+			case !extended && stdstrings.IndexByte("()|{}+?", next) >= 0:
+				out = append(out, next)
+			default:
+				out = append(out, ch, next)
+			}
+			continue
 		}
+		if !extended && stdstrings.IndexByte("()|{}+?", ch) >= 0 {
+			out = append(out, '\\')
+		}
+		out = append(out, ch)
 	}
 	return string(out)
 }
@@ -610,7 +689,7 @@ func (c *compiler) parseSubst() (*cmd, error) {
 	}
 	delim := c.src[c.pos]
 	c.pos++
-	pat, err := c.readUntil(delim)
+	pat, err := c.readRegex(delim)
 	if err != nil {
 		return nil, err
 	}
@@ -645,14 +724,7 @@ func (c *compiler) parseSubst() (*cmd, error) {
 		c.pos++
 	}
 	cm.subFlagI = flagI
-	cflags := ""
-	if flagI {
-		cflags = "(?i)"
-	}
-	if !c.extended {
-		pat = breToErb(pat)
-	}
-	re, err := regexp.Compile(cflags + pat)
+	re, err := c.compileRegex(pat, flagI)
 	if err != nil {
 		return nil, err
 	}
@@ -733,6 +805,9 @@ type state struct {
 	appendBuf []string
 	// active range tracker: addrSpec key (index in cmds) → in-range flag
 	rangeActive map[int]bool
+	// last line of an active "addr,+N" range, by the same key
+	rangeEnd map[int]int
+	lastRe   *regexp.Regexp // what an empty regex stands for
 	// per-cycle counter for MaxSedIterations.
 	cycleTicks int
 }
@@ -740,6 +815,14 @@ type state struct {
 func (s *state) run() error {
 	s.lastLine = len(s.lines)
 	s.rangeActive = map[int]bool{}
+	s.rangeEnd = map[int]int{}
+	for pc, cm := range s.prog.cmds {
+		// 0,/re/ is a range that is already open on line 1, so its end may
+		// match there.
+		if a := cm.addr; a.a2 != nil && a.a1.kind == aLine && a.a1.num == 0 {
+			s.rangeActive[pc] = true
+		}
+	}
 	for s.curLine = 1; s.curLine <= s.lastLine && !s.quit; s.curLine++ {
 		s.pat = s.lines[s.curLine-1]
 		s.deleted = false
@@ -887,19 +970,20 @@ func (s *state) addressMatch(cm *cmd, pc int) bool {
 	matched := false
 	if spec.a2 != nil {
 		// Range.
-		active := s.rangeActive[pc]
-		if !active {
-			if addrHit(spec.a1, s) {
-				active = true
-				s.rangeActive[pc] = true
-			}
-		}
-		if active {
+		switch {
+		case s.rangeActive[pc]:
 			matched = true
-			// Check end address.
-			if addrEndHit(spec.a2, s, spec.a1) {
+			if s.rangeEnds(spec.a2, pc) {
 				s.rangeActive[pc] = false
 			}
+		case addrHit(spec.a1, s):
+			matched = true
+			if spec.a2.kind == aOffset {
+				s.rangeEnd[pc] = s.curLine + int(spec.a2.num)
+			}
+			// A regex end is first tried on the line after the start, so
+			// /^---/,/^---/ spans two markers.
+			s.rangeActive[pc] = spec.a2.kind == aRegex || !s.rangeEnds(spec.a2, pc)
 		}
 	} else if spec.step > 0 {
 		// N~step
@@ -930,36 +1014,37 @@ func addrHit(a *address, s *state) bool {
 	case aDollar:
 		return s.curLine == s.lastLine
 	case aRegex:
-		return a.re.MatchString(s.pat)
+		return s.regex(a.re).MatchString(s.pat)
 	}
 	return false
 }
 
-func addrEndHit(a2 *address, s *state, a1 *address) bool {
-	switch a2.kind {
-	case aLine:
-		if int64(s.curLine) >= a2.num {
-			return true
-		}
-	case aDollar:
-		if s.curLine == s.lastLine {
-			return true
-		}
-	case aRegex:
-		// (Range end on regex matches when a2.re matches the current
-		// pattern. Note: GNU sed allows the same-line case when a1==a2;
-		// here we accept that, since rangeActive logic ends the range
-		// only after we've matched in addressMatch().)
-		_ = a1
-		if a2.re.MatchString(s.pat) {
-			return true
-		}
+var noMatch = regexp.MustCompile(`[^\x00-\x{10FFFF}]`)
+
+// regex resolves an empty pattern to the last one used, and records this one.
+func (s *state) regex(re *regexp.Regexp) *regexp.Regexp {
+	if re == nil {
+		re = s.lastRe
 	}
-	return false
+	if re == nil { // the earlier regex has not run yet
+		return noMatch
+	}
+	s.lastRe = re
+	return re
+}
+
+func (s *state) rangeEnds(end *address, pc int) bool {
+	switch end.kind {
+	case aLine:
+		return int64(s.curLine) >= end.num
+	case aOffset:
+		return s.curLine >= s.rangeEnd[pc]
+	}
+	return addrHit(end, s)
 }
 
 func (s *state) doSubst(cm *cmd) {
-	re := cm.subRe
+	re := s.regex(cm.subRe)
 	repl := cm.subRepl
 	if cm.subFlagG && cm.subFlagN == 0 {
 		newStr, n := substAll(s.pat, re, repl)
@@ -1040,43 +1125,67 @@ func substNth(src string, re *regexp.Regexp, repl string, nth int, alsoG bool) (
 }
 
 // expandRepl honors sed replacement syntax: \1..\9 (capture groups),
-// & (whole match), \& (literal &), \\ (literal backslash), \n (newline).
+// & (whole match), \& (literal &), \\ (literal backslash), \n (newline), and
+// the case conversions \U \L (until \E) and \u \l (next character).
 func expandRepl(repl, src string, loc []int) string {
 	var b stdstrings.Builder
+	var span, next byte
+	write := func(text string) {
+		if text == "" {
+			return
+		}
+		switch span {
+		case 'U':
+			text = stdstrings.ToUpper(text)
+		case 'L':
+			text = stdstrings.ToLower(text)
+		}
+		if next != 0 {
+			_, size := utf8.DecodeRuneInString(text)
+			first := stdstrings.ToUpper(text[:size])
+			if next == 'l' {
+				first = stdstrings.ToLower(text[:size])
+			}
+			text, next = first+text[size:], 0
+		}
+		b.WriteString(text)
+	}
 	for i := 0; i < len(repl); i++ {
 		ch := repl[i]
-		switch ch {
-		case '\\':
-			if i+1 < len(repl) {
-				next := repl[i+1]
-				if next >= '0' && next <= '9' {
-					idx := int(next-'0') * 2
-					if idx+1 < len(loc) && loc[idx] >= 0 {
-						b.WriteString(src[loc[idx]:loc[idx+1]])
-					}
-					i++
-					continue
-				}
-				switch next {
-				case '&':
-					b.WriteByte('&')
-				case '\\':
-					b.WriteByte('\\')
-				case 'n':
-					b.WriteByte('\n')
-				case 't':
-					b.WriteByte('\t')
-				default:
-					b.WriteByte(next)
-				}
-				i++
-				continue
-			}
-		case '&':
-			b.WriteString(src[loc[0]:loc[1]])
+		if ch == '&' {
+			write(src[loc[0]:loc[1]])
 			continue
 		}
-		b.WriteByte(ch)
+		if ch != '\\' || i+1 >= len(repl) {
+			// Copy up to the next special character, so that a multi-byte
+			// character is never split.
+			end := i + 1
+			for end < len(repl) && repl[end] != '&' && repl[end] != '\\' {
+				end++
+			}
+			write(repl[i:end])
+			i = end - 1
+			continue
+		}
+		i++
+		switch esc := repl[i]; {
+		case esc >= '0' && esc <= '9':
+			if idx := int(esc-'0') * 2; idx+1 < len(loc) && loc[idx] >= 0 {
+				write(src[loc[idx]:loc[idx+1]])
+			}
+		case esc == 'n':
+			write("\n")
+		case esc == 't':
+			write("\t")
+		case esc == 'U' || esc == 'L':
+			span = esc
+		case esc == 'E':
+			span = 0
+		case esc == 'u' || esc == 'l':
+			next = esc
+		default:
+			write(repl[i : i+1])
+		}
 	}
 	return b.String()
 }
