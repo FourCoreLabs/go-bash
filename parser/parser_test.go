@@ -431,3 +431,44 @@ func TestOriginPopulated(t *testing.T) {
 		t.Fatalf("Origin should be non-nil")
 	}
 }
+
+// A statement may hold only redirects and no command.
+func TestParseRedirectOnlyStatements(t *testing.T) {
+	for _, src := range []string{
+		"> f",
+		"> f; cat g",
+		"a && > f",
+		"> f || a",
+		"cat a | > f",
+		"> f | cat",
+		"! > f",
+		"> f &",
+		"if true; then > f; fi",
+		"for x in a; do > $x; done",
+		"while > f; do break; done",
+		"case x in x) > f;; esac",
+		"( > f )",
+		"{ > f; }",
+		"g() { > f; }",
+		"echo $(< f)",
+		"cat <(> f)",
+		"<<'E'\nhi\nE",
+	} {
+		if _, err := parser.Parse(src); err != nil {
+			t.Errorf("Parse(%q): %v", src, err)
+		}
+	}
+
+	script, err := parser.Parse("\n> f")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	pipe := script.Statements[0].Pipelines[0]
+	cmd, ok := pipe.Commands[0].(*ast.SimpleCommand)
+	if !ok || cmd.Name != nil || len(cmd.Redirections) != 1 {
+		t.Fatalf("want a nameless SimpleCommand with one redirection, got %#v", pipe.Commands[0])
+	}
+	if pipe.Line != 2 {
+		t.Fatalf("Line = %d, want 2", pipe.Line)
+	}
+}

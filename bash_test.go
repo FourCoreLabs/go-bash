@@ -127,3 +127,17 @@ func TestExecStdinReader(t *testing.T) {
 		t.Errorf("Stdout = %q; want %q", res.Stdout, "got=ping\n")
 	}
 }
+
+func TestExecRedirectOnlyStatement(t *testing.T) {
+	b, err := gobash.New(gobash.BashOptions{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	res, err := b.Exec(context.Background(), "echo old > /tmp/f; > /tmp/f && > /tmp/g; wc -c < /tmp/f; ls /tmp/g; echo a | > /tmp/h; echo done", gobash.ExecOptions{})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if got := strings.Join(strings.Fields(res.Stdout), " "); got != "0 /tmp/g done" {
+		t.Fatalf("stdout = %q, stderr = %q", res.Stdout, res.Stderr)
+	}
+}

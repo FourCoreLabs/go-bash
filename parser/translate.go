@@ -145,7 +145,11 @@ func (t *translator) pipelineFromCmd(cmd syntax.Command, negated bool, redirs []
 		Commands:   cmds,
 		PipeStderr: pipeStderr,
 		Negated:    negated,
-		Line:       posLine(cmd.Pos()),
+	}
+	if cmd != nil {
+		out.Line = posLine(cmd.Pos())
+	} else if len(redirs) > 0 {
+		out.Line = posLine(redirs[0].Pos())
 	}
 
 	// Attach the Stmt-level redirs to the leftmost command if it has
@@ -213,6 +217,10 @@ func (t *translator) command(cmd syntax.Command) (ast.Command, error) {
 	defer t.leave()
 
 	switch c := cmd.(type) {
+	case nil:
+		// A statement can hold only redirects ("> file"), so it has no
+		// command. Model it as a nameless SimpleCommand that carries them.
+		return &ast.SimpleCommand{}, nil
 	case *syntax.CallExpr:
 		return t.callExpr(c)
 	case *syntax.Block:
