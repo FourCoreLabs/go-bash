@@ -96,7 +96,7 @@ done:
 			}
 		}
 		if len(matches) == 0 && c.Registry != nil && !strings.ContainsRune(name, '/') {
-			if _, ok := c.Registry.Lookup(name); ok {
+			if _, ok := c.Registry.Find(name); ok {
 				matches = append(matches, "/usr/bin/"+name)
 			}
 		}

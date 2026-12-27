@@ -39,7 +39,7 @@ func (b *Bash) lookup(ctx context.Context, args []string, isFunc func(string) bo
 	hits := 0
 	for _, name := range names {
 		kind, long, short := "", "", name
-		_, has := b.registry.Lookup(name)
+		_, has := b.registry.Find(name)
 		switch {
 		case isFunc(name):
 			kind, long = "function", " is a function"
