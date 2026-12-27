@@ -2,7 +2,7 @@
 //
 // Supports the GNU expression language: -name, -iname, -type, -size,
 // -mtime, -mmin, -newer, -empty, -maxdepth, -mindepth, -prune, -print,
-// -print0, -delete, -not, -and, -or, parens, -exec, -execdir. Numbers
+// -print0, -printf, -delete, -not, -and, -or, parens, -exec, -execdir. Numbers
 // take + and - (more than, less than). Honors Context.Limits.MaxGlobOperations.
 package find
 
@@ -34,7 +34,8 @@ Tests:
 Limits:
   -maxdepth N  -mindepth N
 Actions:
-  -print  -print0  -prune  -delete  -exec CMD ;  -exec CMD {} +  -execdir CMD ;`
+  -print  -print0  -printf FORMAT  -prune  -delete  -exec CMD ;  -exec CMD {} +  -execdir CMD ;
+  -printf takes %p %f %h %P %s %k %y %d %m %t %T@ %T+ %TY %Tm %Td %TH %TM %TS %% and \n \t \0`
 
 // New returns the find command.
 func New() command.Command { return command.Define("find", run) }
@@ -75,6 +76,7 @@ func run(ctx context.Context, args []string, c *command.Context) command.Result 
 	}
 	w := &walker{c: c, expr: expr, minDepth: p.minDepth, maxDepth: p.maxDepth, childrenFirst: p.deletes}
 	for _, root := range paths {
+		w.root = root
 		if err := w.walk(ctx, builtinutil.ResolvePath(c.Cwd, root), root, 0); err != nil {
 			w.fail(err)
 			break
@@ -88,6 +90,7 @@ func run(ctx context.Context, args []string, c *command.Context) command.Result 
 
 type walker struct {
 	c                  *command.Context
+	root               string // the starting point as written, for -printf %P
 	expr               *node
 	minDepth, maxDepth int  // maxDepth -1: no limit
 	childrenFirst      bool // -delete empties a directory before removing it
@@ -119,7 +122,7 @@ func (w *walker) walk(ctx context.Context, abs, display string, depth int) error
 	pruned := false
 	visit := func() {
 		if depth >= w.minDepth {
-			w.eval(ctx, w.expr, abs, display, fi, &pruned)
+			w.eval(ctx, w.expr, abs, display, depth, fi, &pruned)
 		}
 	}
 	if !w.childrenFirst {
@@ -163,6 +166,7 @@ const (
 	nIPath
 	nPrint
 	nPrint0
+	nPrintf
 	nEmpty
 	nMmin
 	nTrue // -maxdepth and -mindepth, which act on the whole walk
@@ -339,6 +343,12 @@ func (p *parser) parsePrimary() (*node, error) {
 		return &node{kind: nPrint}, nil
 	case "-print0":
 		return &node{kind: nPrint0}, nil
+	case "-printf":
+		n := &node{kind: nPrintf, str: p.next()}
+		if _, err := formatEntry(n.str, "", "", 0, nil); err != nil {
+			return nil, err
+		}
+		return n, nil
 	case "-prune":
 		return &node{kind: nPrune}, nil
 	case "-exec":
@@ -386,13 +396,13 @@ func containsAction(n *node) bool {
 		return false
 	}
 	switch n.kind {
-	case nPrint, nPrint0, nExec, nExecdir, nDelete:
+	case nPrint, nPrint0, nPrintf, nExec, nExecdir, nDelete:
 		return true
 	}
 	return containsAction(n.left) || containsAction(n.right)
 }
 
-func (w *walker) eval(ctx context.Context, n *node, abs, display string, fi os.FileInfo, pruned *bool) bool {
+func (w *walker) eval(ctx context.Context, n *node, abs, display string, depth int, fi os.FileInfo, pruned *bool) bool {
 	c := w.c
 	if n == nil {
 		return true
@@ -444,6 +454,10 @@ func (w *walker) eval(ctx context.Context, n *node, abs, display string, fi os.F
 		_, _ = io.WriteString(c.Stdout, display)
 		_, _ = c.Stdout.Write([]byte{0})
 		return true
+	case nPrintf:
+		s, _ := formatEntry(n.str, w.root, display, depth, fi)
+		_, _ = io.WriteString(c.Stdout, s)
+		return true
 	case nPrune:
 		*pruned = true
 		return true
@@ -457,19 +471,107 @@ func (w *walker) eval(ctx context.Context, n *node, abs, display string, fi os.F
 		}
 		return runExec(ctx, c, n, abs, display)
 	case nNot:
-		return !w.eval(ctx, n.left, abs, display, fi, pruned)
+		return !w.eval(ctx, n.left, abs, display, depth, fi, pruned)
 	case nAnd:
-		if !w.eval(ctx, n.left, abs, display, fi, pruned) {
+		if !w.eval(ctx, n.left, abs, display, depth, fi, pruned) {
 			return false
 		}
-		return w.eval(ctx, n.right, abs, display, fi, pruned)
+		return w.eval(ctx, n.right, abs, display, depth, fi, pruned)
 	case nOr:
-		if w.eval(ctx, n.left, abs, display, fi, pruned) {
+		if w.eval(ctx, n.left, abs, display, depth, fi, pruned) {
 			return true
 		}
-		return w.eval(ctx, n.right, abs, display, fi, pruned)
+		return w.eval(ctx, n.right, abs, display, depth, fi, pruned)
 	}
 	return false
+}
+
+// formatEntry writes one -printf FORMAT. With no file (fi nil) it only checks
+// that every directive is one we know, so a typo fails before the search.
+func formatEntry(format, root, display string, depth int, fi os.FileInfo) (string, error) {
+	var b strings.Builder
+	put := func(value func() string) {
+		if fi != nil {
+			b.WriteString(value())
+		}
+	}
+	for i := 0; i < len(format); i++ {
+		ch := format[i]
+		if ch != '%' && ch != '\\' || i+1 == len(format) {
+			b.WriteByte(ch)
+			continue
+		}
+		i++
+		if ch == '\\' {
+			switch format[i] {
+			case 'n':
+				b.WriteByte('\n')
+			case 't':
+				b.WriteByte('\t')
+			case '0':
+				b.WriteByte(0)
+			case '\\':
+				b.WriteByte('\\')
+			default:
+				return "", fmt.Errorf("-printf: unknown escape \\%c", format[i])
+			}
+			continue
+		}
+		switch format[i] {
+		case '%':
+			b.WriteByte('%')
+		case 'p':
+			put(func() string { return display })
+		case 'f':
+			put(func() string { return path.Base(display) })
+		case 'h':
+			put(func() string { return path.Dir(display) })
+		case 'P':
+			put(func() string { return strings.TrimPrefix(strings.TrimPrefix(display, root), "/") })
+		case 's':
+			put(func() string { return strconv.FormatInt(fi.Size(), 10) })
+		case 'k':
+			put(func() string { return strconv.FormatInt((fi.Size()+1023)/1024, 10) })
+		case 'd':
+			put(func() string { return strconv.Itoa(depth) })
+		case 'm':
+			put(func() string { return strconv.FormatInt(int64(fi.Mode().Perm()), 8) })
+		case 'y':
+			put(func() string {
+				switch {
+				case fi.IsDir():
+					return "d"
+				case fi.Mode()&iofs.ModeSymlink != 0:
+					return "l"
+				}
+				return "f"
+			})
+		case 't':
+			put(func() string { return fi.ModTime().Format("Mon Jan _2 15:04:05.0000000000 2006") })
+		case 'T':
+			i++
+			if i == len(format) {
+				return "", fmt.Errorf("-printf: %%T needs a letter, such as %%T+ or %%TY")
+			}
+			if format[i] == '@' {
+				put(func() string {
+					return fmt.Sprintf("%d.%010d", fi.ModTime().Unix(), fi.ModTime().Nanosecond()*10)
+				})
+				continue
+			}
+			layout, ok := map[byte]string{
+				'+': "2006-01-02+15:04:05.0000000000", 'F': "2006-01-02", 'T': "15:04:05.0000000000",
+				'Y': "2006", 'm': "01", 'b': "Jan", 'd': "02", 'H': "15", 'M': "04", 'S': "05.0000000000",
+			}[format[i]]
+			if !ok {
+				return "", fmt.Errorf("-printf: unknown directive %%T%c", format[i])
+			}
+			put(func() string { return fi.ModTime().Format(layout) })
+		default:
+			return "", fmt.Errorf("-printf: unknown directive %%%c", format[i])
+		}
+	}
+	return b.String(), nil
 }
 
 func matchType(kinds string, fi os.FileInfo) bool {

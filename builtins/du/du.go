@@ -48,6 +48,14 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 	var paths []string
 	i := 1
 	for ; i < len(args); i++ {
+		// "-sh" is "-s -h", and "-d1" is "-d 1".
+		if a := args[i]; len(a) > 2 && a[0] == '-' && a[1] != '-' {
+			rest := "-" + a[2:]
+			if a[1] == 'd' {
+				rest = a[2:]
+			}
+			args = append(append(append([]string{}, args[:i]...), a[:2], rest), args[i+1:]...)
+		}
 		a := args[i]
 		switch {
 		case a == "--help":

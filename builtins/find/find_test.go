@@ -108,3 +108,19 @@ func TestFindUnknown(t *testing.T) {
 		t.Errorf("got code=%d e=%q", code, e)
 	}
 }
+
+func TestFindPrintf(t *testing.T) {
+	mfs := seed(t)
+	out, stderr, code := run(t, mfs, "/d", "-type", "f", "-printf", `%s %p %f %h %P %y %d\n`)
+	want := "1 /d/a.txt a.txt /d a.txt f 1\n2 /d/b.log b.log /d b.log f 1\n3 /d/sub/c.txt c.txt /d/sub sub/c.txt f 2\n"
+	if code != 0 || out != want {
+		t.Errorf("got %q %q (%d), want %q", out, stderr, code, want)
+	}
+	if out, _, _ := run(t, mfs, "/d/a.txt", "-printf", "%TY%%"); len(out) != 5 || out[4] != '%' {
+		t.Errorf("%%TY gave %q", out)
+	}
+	// An unknown directive fails before anything is printed.
+	if out, stderr, code := run(t, mfs, "/d", "-printf", "%p %q"); code == 0 || out != "" || !strings.Contains(stderr, "%q") {
+		t.Errorf("unknown directive gave %q %q (%d)", out, stderr, code)
+	}
+}

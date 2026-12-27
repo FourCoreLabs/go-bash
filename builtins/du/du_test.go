@@ -87,3 +87,17 @@ func TestDuUnknown(t *testing.T) {
 		t.Errorf("err=%q code=%d", err, code)
 	}
 }
+
+func TestDuJoinedFlags(t *testing.T) {
+	mfs := setup(t)
+	apart, _, _ := runCmd(t, mfs, "-s", "-h", "/d")
+	if out, stderr, code := runCmd(t, mfs, "-sh", "/d"); code != 0 || out != apart {
+		t.Errorf("-sh gave %q %q (%d), -s -h gave %q", out, stderr, code, apart)
+	}
+	deep, _, _ := runCmd(t, mfs, "-b", "-d", "0", "/d")
+	for _, args := range [][]string{{"-bd0", "/d"}, {"-bd", "0", "/d"}} {
+		if out, stderr, code := runCmd(t, mfs, args...); code != 0 || out != deep {
+			t.Errorf("%v gave %q %q (%d), want %q", args, out, stderr, code, deep)
+		}
+	}
+}
