@@ -62,3 +62,24 @@ func TestStringsUnknown(t *testing.T) {
 		t.Errorf("got code=%d e=%q", code, e)
 	}
 }
+
+func TestStringsEncoding(t *testing.T) {
+	mfs := memfs.New()
+	// One text at an even offset and one at an odd one, as in real programs.
+	_ = mfs.WriteFile("/bin", []byte("narrow\x01\x00W\x00i\x00d\x00e\x00\x00\x00\x01O\x00d\x00d\x00s\x00\x00\x00\x00B\x00i\x00g\x00s\xff"), 0o644)
+	for _, x := range []struct{ args, want string }{
+		{"-e l", "Wide\nOdds\n"}, {"-el", "Wide\nOdds\n"}, {"--encoding=l -t d", "      8 Wide\n     19 Odds\n"},
+		{"-e s", "narrow\n"}, {"-n 3 -e l", "Wide\nOdds\n"},
+	} {
+		out, stderr, code := run(t, mfs, "", append(stdstrings.Fields(x.args), "/bin")...)
+		if code != 0 || !stdstrings.HasPrefix(out, x.want) {
+			t.Errorf("%s: %q %q (%d), want %q", x.args, out, stderr, code, x.want)
+		}
+	}
+	if out, _, _ := run(t, mfs, "", "-e", "b", "/bin"); !stdstrings.Contains(out, "Bigs") {
+		t.Errorf("-e b: %q", out)
+	}
+	if _, stderr, code := run(t, mfs, "", "-e", "x", "/bin"); code == 0 || !stdstrings.Contains(stderr, "encoding") {
+		t.Errorf("-e x: %q (%d)", stderr, code)
+	}
+}

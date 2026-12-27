@@ -2,12 +2,10 @@
 //
 // Resolution order:
 //
-//  1. If the command is in the dispatch Registry, print
-//     /usr/bin/<name> (or whichever stub directory matches first
-//     in $PATH). This makes `which X` work for built-ins exactly
-//     like coreutils against /usr/bin entries.
-//  2. Otherwise walk $PATH (defaulting to "/usr/bin:/bin") and
-//     return the first executable found on the VFS.
+//  1. Walk $PATH (defaulting to "/usr/bin:/bin") and return the
+//     first executable found on the VFS.
+//  2. Otherwise, if the command is in the dispatch Registry, print
+//     /usr/bin/<name>, which runs it.
 //  3. If nothing matches, exit 1 with no output.
 //
 // Flags:
@@ -95,6 +93,11 @@ done:
 						break
 					}
 				}
+			}
+		}
+		if len(matches) == 0 && c.Registry != nil && !strings.ContainsRune(name, '/') {
+			if _, ok := c.Registry.Lookup(name); ok {
+				matches = append(matches, "/usr/bin/"+name)
 			}
 		}
 		if len(matches) == 0 {

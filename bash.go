@@ -625,6 +625,12 @@ func (b *Bash) execLocked(ctx context.Context, script string, opts ExecOptions) 
 				}
 			}
 		}
+		if found, ok := b.lookup(callCtx, args, dynamic.isFunc); ok {
+			if found {
+				return []string{"true"}, nil
+			}
+			return []string{"false"}, nil
+		}
 		return dynamic.call(callCtx, args)
 	}
 
