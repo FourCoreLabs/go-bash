@@ -12,8 +12,8 @@ import (
 // New returns the egrep command.
 func New() command.Command { return command.Define("egrep", run) }
 
-func run(_ context.Context, args []string, c *command.Context) command.Result {
-	return grep.Run(c, args, grep.ModeExtended)
+func run(ctx context.Context, args []string, c *command.Context) command.Result {
+	return grep.RunContext(ctx, c, args, grep.ModeExtended)
 }
 
 func init() { command.RegisterBuiltin(New()) }

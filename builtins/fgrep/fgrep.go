@@ -12,8 +12,8 @@ import (
 // New returns the fgrep command.
 func New() command.Command { return command.Define("fgrep", run) }
 
-func run(_ context.Context, args []string, c *command.Context) command.Result {
-	return grep.Run(c, args, grep.ModeFixed)
+func run(ctx context.Context, args []string, c *command.Context) command.Result {
+	return grep.RunContext(ctx, c, args, grep.ModeFixed)
 }
 
 func init() { command.RegisterBuiltin(New()) }

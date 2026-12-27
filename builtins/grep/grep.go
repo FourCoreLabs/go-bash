@@ -77,6 +77,7 @@ const (
 )
 
 type opts struct {
+	ctx               context.Context // ends the search
 	mode              Mode
 	ignoreCase        bool
 	invert            bool
@@ -105,15 +106,21 @@ type opts struct {
 // New returns the `grep` command (basic regex by default).
 func New() command.Command { return command.Define("grep", runGrep) }
 
-func runGrep(_ context.Context, args []string, c *command.Context) command.Result {
-	return Run(c, args, ModeBasic)
+func runGrep(ctx context.Context, args []string, c *command.Context) command.Result {
+	return RunContext(ctx, c, args, ModeBasic)
 }
 
-// Run is the shared entrypoint for grep / egrep / fgrep. `defaultMode`
-// controls how patterns are interpreted when neither -E nor -F is on
-// the command line.
+// Run is RunContext without a way to stop it: a search of a large tree then
+// outlives the time limit of the script. Use RunContext.
 func Run(c *command.Context, args []string, defaultMode Mode) command.Result {
-	o := opts{mode: defaultMode}
+	return RunContext(context.Background(), c, args, defaultMode)
+}
+
+// RunContext is the shared entrypoint for grep / egrep / fgrep. `defaultMode`
+// controls how patterns are interpreted when neither -E nor -F is on
+// the command line. The search ends when ctx does, with status 2.
+func RunContext(ctx context.Context, c *command.Context, args []string, defaultMode Mode) command.Result {
+	o := opts{ctx: ctx, mode: defaultMode}
 	var files []string
 	args = builtinutil.ExpandShortOptions(args, "ABCefm", false,
 		"--after-context", "--before-context", "--context", "--regexp", "--file", "--max-count")
@@ -296,6 +303,9 @@ run:
 		matched, err := searchFile(c, &o, matcher, f)
 		if matched {
 			anyMatch = true
+		}
+		if ctx.Err() != nil {
+			return builtinutil.Errorf(c.Stderr, "grep", 2, "%v", ctx.Err())
 		}
 		if err != nil {
 			anyError = true
@@ -544,9 +554,12 @@ func searchRecursive(c *command.Context, o *opts, m *matcher, root string) (bool
 		return any, firstErr
 	}
 	var files []string
-	collect(c, abs, root, &files)
+	collect(o.ctx, c, abs, root, &files)
 	sort.Strings(files)
 	for _, f := range files {
+		if err := o.ctx.Err(); err != nil {
+			return any, err
+		}
 		if !matchGlob(o.includeGlob, o.excludeGlob, path.Base(f)) {
 			continue
 		}
@@ -561,7 +574,10 @@ func searchRecursive(c *command.Context, o *opts, m *matcher, root string) (bool
 	return any, firstErr
 }
 
-func collect(c *command.Context, abs, display string, out *[]string) {
+func collect(ctx context.Context, c *command.Context, abs, display string, out *[]string) {
+	if ctx.Err() != nil {
+		return
+	}
 	entries, err := c.FS.ReadDir(abs)
 	if err != nil {
 		return
@@ -570,7 +586,7 @@ func collect(c *command.Context, abs, display string, out *[]string) {
 		childAbs := path.Join(abs, e.Name())
 		childDisp := path.Join(display, e.Name())
 		if e.IsDir() {
-			collect(c, childAbs, childDisp, out)
+			collect(ctx, c, childAbs, childDisp, out)
 			continue
 		}
 		*out = append(*out, childDisp)
@@ -646,6 +662,9 @@ func searchOne(c *command.Context, o *opts, m *matcher, name string) (bool, erro
 	}
 
 	for idx, line := range lines {
+		if idx%1024 == 0 && o.ctx.Err() != nil {
+			return false, o.ctx.Err() // no count or lines of a part
+		}
 		if o.maxCountSet && count >= o.maxCount && trailing == 0 {
 			break
 		}

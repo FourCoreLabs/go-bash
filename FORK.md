@@ -49,6 +49,10 @@ Upstream mark3labs/go-bash **`a055aa7`** (v0.1.0), imported without history.
   This differs from upstream, which always prints line numbers with a path
   prefix, so the rg test and `fixtures/rg/basic.json` keep the fork's
   expectations.
+* `builtins/grep`, `egrep`, `fgrep`, `rg`: a search ends when the caller's
+  context does. It prints the matches of the files it finished and has status 2.
+  `grep.RunContext` takes the context; `grep.Run` is kept for callers that have
+  none.
 * `result.go`, `bash.go`: `BashExecResult.Cwd` reports the directory the script
   finished in, so a host can carry `cd` across executions.
 * `interp/runner.go`: every runner uses the sh fork's `VFSPaths()`, because

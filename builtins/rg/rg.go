@@ -102,7 +102,7 @@ type opts struct {
 // New returns the rg command.
 func New() command.Command { return command.Define("rg", run) }
 
-func run(_ context.Context, args []string, c *command.Context) command.Result {
+func run(ctx context.Context, args []string, c *command.Context) command.Result {
 	// Line numbers are on only with -n. Real ripgrep enables them by
 	// default when stdout is a terminal and suppresses them otherwise;
 	// there is no terminal here, so the piped behavior is the default
@@ -361,7 +361,7 @@ run:
 			if fi, err := c.FS.Stat(builtinutil.ResolvePath(c.Cwd, p)); err == nil && fi.IsDir() {
 				searchedDir = true
 			}
-			collect(c, p, p, &o, &files)
+			collect(ctx, c, p, p, &o, &files)
 		}
 		sort.Strings(files)
 	}
@@ -382,6 +382,9 @@ run:
 
 	anyMatch := false
 	for _, f := range files {
+		if ctx.Err() != nil {
+			break
+		}
 		base := path.Base(f)
 		if len(typeGlobs) > 0 {
 			ok := false
@@ -417,12 +420,15 @@ run:
 		if skip {
 			continue
 		}
-		if searchFile(c, &o, re, f, stdinData) {
+		if searchFile(ctx, c, &o, re, f, stdinData) {
 			anyMatch = true
 			if o.quiet {
 				break
 			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return builtinutil.Errorf(c.Stderr, "rg", 2, "%v", err) // the search was not complete
 	}
 	if anyMatch {
 		return command.Result{ExitCode: 0}
@@ -430,7 +436,7 @@ run:
 	return command.Result{ExitCode: 1}
 }
 
-func collect(c *command.Context, abs, display string, o *opts, out *[]string) {
+func collect(ctx context.Context, c *command.Context, abs, display string, o *opts, out *[]string) {
 	abs = builtinutil.ResolvePath(c.Cwd, abs)
 	fi, err := c.FS.Stat(abs)
 	if err != nil {
@@ -440,10 +446,10 @@ func collect(c *command.Context, abs, display string, o *opts, out *[]string) {
 		*out = append(*out, display)
 		return
 	}
-	walk(c, abs, display, o, 0, map[string]bool{}, out)
+	walk(ctx, c, abs, display, o, 0, map[string]bool{}, out)
 }
 
-func walk(c *command.Context, abs, display string, o *opts, depth int, active map[string]bool, out *[]string) {
+func walk(ctx context.Context, c *command.Context, abs, display string, o *opts, depth int, active map[string]bool, out *[]string) {
 	if depth >= o.maxDepth {
 		return
 	}
@@ -458,6 +464,9 @@ func walk(c *command.Context, abs, display string, o *opts, depth int, active ma
 		return
 	}
 	for _, e := range entries {
+		if ctx.Err() != nil {
+			return
+		}
 		name := e.Name()
 		childAbs, childDisp := path.Join(abs, name), path.Join(display, name)
 		fi, err := c.FS.Lstat(childAbs)
@@ -478,14 +487,14 @@ func walk(c *command.Context, abs, display string, o *opts, depth int, active ma
 			continue
 		}
 		if fi.IsDir() {
-			walk(c, childAbs, childDisp, o, depth+1, active, out)
+			walk(ctx, c, childAbs, childDisp, o, depth+1, active, out)
 		} else if fi.Mode().IsRegular() {
 			*out = append(*out, childDisp)
 		}
 	}
 }
 
-func searchFile(c *command.Context, o *opts, re *regexp.Regexp, name string, stdin []byte) bool {
+func searchFile(ctx context.Context, c *command.Context, o *opts, re *regexp.Regexp, name string, stdin []byte) bool {
 	var data []byte
 	if name == "-" {
 		data = stdin
@@ -507,6 +516,9 @@ func searchFile(c *command.Context, o *opts, re *regexp.Regexp, name string, std
 	matchLines := make([]int, 0)
 	matchSpans := make(map[int][][2]int)
 	for idx, line := range lines {
+		if idx%1024 == 0 && ctx.Err() != nil {
+			return false
+		}
 		spans := re.FindAllStringIndex(line, -1)
 		has := spans != nil
 		if o.invert {
