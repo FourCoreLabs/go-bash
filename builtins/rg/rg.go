@@ -515,11 +515,15 @@ func searchFile(ctx context.Context, c *command.Context, o *opts, re *regexp.Reg
 
 	matchLines := make([]int, 0)
 	matchSpans := make(map[int][][2]int)
+	may := builtinutil.Prefilter(re)
 	for idx, line := range lines {
 		if idx%1024 == 0 && ctx.Err() != nil {
 			return false
 		}
-		spans := re.FindAllStringIndex(line, -1)
+		var spans [][]int
+		if may(line) {
+			spans = re.FindAllStringIndex(line, -1)
+		}
 		has := spans != nil
 		if o.invert {
 			has = !has

@@ -53,6 +53,8 @@ Upstream mark3labs/go-bash **`a055aa7`** (v0.1.0), imported without history.
   context does. It prints the matches of the files it finished and has status 2.
   `grep.RunContext` takes the context; `grep.Run` is kept for callers that have
   none.
+* `builtins/grep`, `rg`: lines that lack every word a match must contain are
+  skipped before Go's regexp sees them (`internal/builtinutil/prefilter.go`).
 * `result.go`, `bash.go`: `BashExecResult.Cwd` reports the directory the script
   finished in, so a host can carry `cd` across executions.
 * `interp/runner.go`: every runner uses the sh fork's `VFSPaths()`, because

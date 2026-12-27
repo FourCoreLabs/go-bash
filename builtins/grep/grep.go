@@ -327,7 +327,8 @@ run:
 // matcher abstracts over RE2 and fixed-string match modes.
 type matcher struct {
 	regex      *regexp.Regexp
-	group      int // the submatch that is the match: 0, or what -w or \K keeps
+	may        func(line string) bool // false: regex cannot match the line
+	group      int                    // the submatch that is the match: 0, or what -w or \K keeps
 	fixed      []string
 	ignoreCase bool
 	wordRegexp bool
@@ -398,6 +399,7 @@ func buildMatcher(o opts) (*matcher, error) {
 		return nil, err
 	}
 	m.regex = re
+	m.may = builtinutil.Prefilter(re)
 	m.group = max(re.SubexpIndex(matchGroupName), 0)
 	return m, nil
 }
@@ -428,6 +430,9 @@ func (m *matcher) findMatch(line string) (start, end int, ok bool) {
 				return idx, idx + len(p), true
 			}
 		}
+		return -1, -1, false
+	}
+	if !m.may(line) {
 		return -1, -1, false
 	}
 	loc := m.regex.FindStringSubmatchIndex(line)
