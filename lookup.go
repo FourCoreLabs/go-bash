@@ -14,6 +14,9 @@ import (
 // PATH, where registered commands are not, so it called them missing. ok is
 // false when the interpreter's answer stands.
 func (b *Bash) lookup(ctx context.Context, args []string, isFunc func(string) bool) (found, ok bool) {
+	if isFunc(args[0]) {
+		return false, false // the script has its own
+	}
 	names, mode := args[1:], ""
 	if len(names) > 0 && len(names[0]) == 2 && names[0][0] == '-' && names[0] != "--" {
 		mode, names = names[0], names[1:]

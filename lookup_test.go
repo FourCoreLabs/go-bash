@@ -33,6 +33,7 @@ func TestRegisteredCommandsAreFound(t *testing.T) {
 		"ruby; echo $?":                                                "no ruby here\n127\n",
 		"command -v ruby; which ruby; echo $?":                         "1\n",
 		"type ruby 2>/dev/null; type -t ruby; echo $?":                 "1\n",
+		"command() { echo own $2; }; command -v python":                "own python\n",
 		"command -v nothere; echo $?":                                  "1\n",
 		"if command -v python >/dev/null 2>&1; then echo yes; fi":      "yes\n",
 		"python() { echo mine; }; command -v python; command python x": "python\nran\n",
