@@ -1393,8 +1393,8 @@
   },
   {
    "script": "printf abc | xxd -p",
-   "stdout": "",
-   "exit": 127
+   "stdout": "616263\n",
+   "exit": 0
   },
   {
    "script": "stat -c %s s1",

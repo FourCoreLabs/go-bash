@@ -115,7 +115,8 @@ swapping in a stricter `curl` or a tracing `cat`.
 `awk`, `base64`, `column`, `comm`, `cut`, `diff`, `expand`, `fold`,
 `grep` (+ `egrep`, `fgrep`), `head`, `join`, `md5sum`, `nl`, `od`,
 `paste`, `printf`, `rev`, `rg`, `sed`, `sha1sum`, `sha256sum`, `sort`,
-`strings`, `tac`, `tail`, `tr`, `unexpand`, `uniq`, `wc`, `xargs`
+`strings`, `tac`, `tail`, `tr`, `unexpand`, `uniq`, `wc`, `xargs`,
+`xxd`
 
 ### Data Processing
 

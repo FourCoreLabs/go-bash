@@ -53,3 +53,21 @@ func TestOdUnknown(t *testing.T) {
 		t.Errorf("got code=%d e=%q", code, e)
 	}
 }
+
+// The expected text is that of GNU od 8.32.
+func TestOdLikeGNU(t *testing.T) {
+	for _, c := range []struct{ in, args, want string }{
+		{"\x01\x02\x03\x04\x05\x06\x07\x08", "-An -tu4 -j4 -N4", "  134678021\n"},
+		{"\x01\x02\x03\x04", "-An -tx1", " 01 02 03 04\n"},
+		{"AB\n", "-A x -t x1z -N 768", "000000 41 42 0a                                         >AB.<\n000003\n"},
+		{"\xff\xff", "-Ad -td2", "0000000     -1\n0000002\n"},
+	} {
+		if out, e, code := run(t, c.in, strings.Fields(c.args)...); out != c.want || code != 0 {
+			t.Errorf("%s: %q %q", c.args, out, e)
+		}
+	}
+	// A type it does not know was once printed as octal without a word.
+	if out, _, code := run(t, "AB", "-t", "q4"); code == 0 || out != "" {
+		t.Errorf("unknown type: %q %d", out, code)
+	}
+}

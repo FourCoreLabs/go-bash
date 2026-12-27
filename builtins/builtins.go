@@ -94,6 +94,7 @@ import (
 	// Phase 10 Wave E: data formats.
 	_ "github.com/FourCoreLabs/go-bash/builtins/sqlite3"
 	_ "github.com/FourCoreLabs/go-bash/builtins/xan"
+	_ "github.com/FourCoreLabs/go-bash/builtins/xxd"
 	_ "github.com/FourCoreLabs/go-bash/builtins/yq"
 
 	// Phase 10 Wave F: archive / compression.
