@@ -1,12 +1,14 @@
 // Package head implements the `head` built-in.
 //
 // Flags:
-//   -n N  show first N lines (default 10); -n -N drops trailing N
-//   -c N  show first N bytes;              -c -N drops trailing N
-//   -q quiet (no headers when multiple files), -v always headers
+//
+//	-n N  show first N lines (default 10); -n -N drops trailing N
+//	-c N  show first N bytes;              -c -N drops trailing N
+//	-q quiet (no headers when multiple files), -v always headers
 package head
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -27,10 +29,10 @@ Print the first 10 lines of each FILE to standard output.
   -v, --verbose         always print headers`
 
 type opts struct {
-	mode             byte // 'n' or 'c'
-	count            int
-	negative         bool // -N meaning "all but the last N"
-	quiet, verbose   bool
+	mode           byte // 'n' or 'c'
+	count          int
+	negative       bool // -N meaning "all but the last N"
+	quiet, verbose bool
 }
 
 // New returns the head command.
@@ -123,34 +125,57 @@ func one(c *command.Context, name string, o *opts) error {
 	if closer != nil {
 		defer func() { _ = closer.Close() }()
 	}
+	if !o.negative {
+		if err := first(c.Stdout, r, o); err != nil {
+			return err
+		}
+		if closer == nil {
+			// Read what a pipe still brings, without keeping it: a program
+			// that writes into a closed one complains.
+			_, err = io.Copy(io.Discard, r)
+		}
+		return err
+	}
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return err
 	}
 	if o.mode == 'c' {
-		if o.negative {
-			if o.count >= len(data) {
-				return nil
-			}
-			data = data[:len(data)-o.count]
-		} else if o.count < len(data) {
-			data = data[:o.count]
+		if o.count < len(data) {
+			_, _ = c.Stdout.Write(data[:len(data)-o.count])
 		}
-		_, _ = c.Stdout.Write(data)
 		return nil
 	}
-	// line mode
 	lines := splitLinesKeep(data)
-	if o.negative {
-		if o.count >= len(lines) {
-			return nil
-		}
-		lines = lines[:len(lines)-o.count]
-	} else if o.count < len(lines) {
-		lines = lines[:o.count]
+	if o.count >= len(lines) {
+		return nil
 	}
+	lines = lines[:len(lines)-o.count]
 	for _, l := range lines {
 		_, _ = c.Stdout.Write(l)
+	}
+	return nil
+}
+
+// first writes the beginning as it comes, and reads little more than that.
+func first(w io.Writer, r io.Reader, o *opts) error {
+	if o.mode == 'c' {
+		_, err := io.Copy(w, io.LimitReader(r, int64(o.count)))
+		return err
+	}
+	in := bufio.NewReader(r)
+	for n := 0; n < o.count; {
+		part, err := in.ReadSlice('\n')
+		_, _ = w.Write(part)
+		switch err {
+		case nil:
+			n++
+		case bufio.ErrBufferFull: // a line longer than the buffer
+		case io.EOF:
+			return nil
+		default:
+			return err
+		}
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package head_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -114,5 +115,35 @@ func TestHeadUnknown(t *testing.T) {
 	_, e, code := run(t, mfs, "", "--bogus")
 	if code != 2 || !strings.Contains(e, "usage:") {
 		t.Errorf("got code=%d e=%q", code, e)
+	}
+}
+
+// endless gives lines for ever and counts what was taken.
+type endless struct{ read int }
+
+func (e *endless) Read(p []byte) (int, error) {
+	if e.read > 1<<20 {
+		return 0, errors.New("read far more than needed")
+	}
+	for i := range p {
+		p[i] = "ab\n"[(e.read+i)%3]
+	}
+	e.read += len(p)
+	return len(p), nil
+}
+
+func TestHeadWritesBeforeTheInputEnds(t *testing.T) {
+	var o, e bytes.Buffer
+	in := &endless{}
+	head.New().Execute(context.Background(), []string{"head", "-n", "2"}, &command.Context{Cwd: "/", Stdin: in, Stdout: &o, Stderr: &e})
+	if o.String() != "ab\nab\n" {
+		t.Errorf("%q %q", o.String(), e.String())
+	}
+	long := strings.Repeat("x", 10000)
+	if out, _, _ := run(t, memfs.New(), long+"\nb\nc", "-n", "2"); out != long+"\nb\n" {
+		t.Errorf("a long line: %d bytes", len(out))
+	}
+	if out, _, _ := run(t, memfs.New(), "a\nb", "-n", "9"); out != "a\nb" {
+		t.Errorf("no newline at the end: %q", out)
 	}
 }

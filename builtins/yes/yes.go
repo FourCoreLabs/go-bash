@@ -72,12 +72,16 @@ func run(ctx context.Context, args []string, c *command.Context) command.Result 
 		return builtinutil.Errorf(c.Stderr, "yes", 1, "no output stream")
 	}
 	lines := min(c.Limits.MaxLoopIterations, budget/size)
-	for range lines {
+	// Many lines in one write: head reads a pipe to its end.
+	block := max(1, 64<<10/size)
+	text := strings.Repeat(line, min(block, lines))
+	for ; lines > 0; lines -= block {
 		if err := ctx.Err(); err != nil {
 			return builtinutil.Errorf(c.Stderr, "yes", 1, "%v", err)
 		}
-		n, err := io.WriteString(c.Stdout, line)
-		if err == nil && n != len(line) {
+		text = text[:min(block, lines)*size]
+		n, err := io.WriteString(c.Stdout, text)
+		if err == nil && n != len(text) {
 			err = io.ErrShortWrite
 		}
 		if err != nil {
