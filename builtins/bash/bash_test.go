@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	shell "github.com/FourCoreLabs/go-bash"
+	_ "github.com/FourCoreLabs/go-bash/builtins"
 	gobash "github.com/FourCoreLabs/go-bash/builtins/bash"
 	"github.com/FourCoreLabs/go-bash/command"
 	"github.com/FourCoreLabs/go-bash/fs/memfs"
@@ -161,5 +163,23 @@ func TestBashUnknownOption(t *testing.T) {
 	_, e, code := runCmd(t, nil, "-Q")
 	if code != 2 || !strings.Contains(e, "usage:") {
 		t.Errorf("code=%d", code)
+	}
+}
+
+func TestScriptGetsItsArguments(t *testing.T) {
+	for _, c := range []struct{ script, want string }{
+		{`printf '%s\n' 'echo "$#:$1:$2"' > /s.sh; bash /s.sh "a b" "it's"; sh /s.sh '$HOME'; bash -e /s.sh`, "2:a b:it's\n1:$HOME:\n0::\n"},
+		{`bash -c 'echo "$#:$1"' name one`, "1:one\n"},
+		{`echo 'echo "$#:$1"' | bash -s one two`, "2:one\n"},
+		{`set -- outer; bash -c 'echo "$#"'; echo "$1"`, "0\nouter\n"},
+	} {
+		sh, err := shell.New(shell.BashOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := sh.Exec(t.Context(), c.script, shell.ExecOptions{})
+		if err != nil || r.Stdout != c.want {
+			t.Errorf("%s: %q, want %q (%v %s)", c.script, r.Stdout, c.want, err, r.Stderr)
+		}
 	}
 }

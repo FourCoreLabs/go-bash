@@ -61,6 +61,8 @@ Upstream mark3labs/go-bash **`a055aa7`** (v0.1.0), imported without history.
   new tree of 6,700 files took 70 seconds and now takes 7; later ones took 1.7
   and take 0.5.
 * `builtins/grep`: `-b`, `-I` and `--exclude-dir`. `builtins/nl`: `-v`.
+* `builtins/bash`: `bash s.sh a b` and `bash -c '...' name a` give the script
+  its arguments. They were dropped without a word.
 * `fs/rwfs`: on Windows a name that no file can have is a file that does not
   exist, so `rm -f *` in an empty folder is no error.
 * `builtins/head` keeps only what it prints and stops reading a file there; a pipe

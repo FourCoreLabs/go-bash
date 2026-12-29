@@ -110,6 +110,10 @@ func Run(ctx context.Context, args []string, c *command.Context, mode Mode) comm
 	}
 done:
 	rest := args[i:]
+	params := rest // $1, $2 and so on of the script
+	if len(rest) > 0 && (inlineSet || !readStdin) {
+		params = rest[1:] // the first is its name, $0
+	}
 
 	// Resolve the script source.
 	var script string
@@ -163,6 +167,13 @@ done:
 	}
 	if xtrace {
 		prefix = append(prefix, "set -x")
+	}
+	if len(params) > 0 {
+		set := "set --"
+		for _, p := range params {
+			set += " '" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+		}
+		prefix = append(prefix, set)
 	}
 	if len(prefix) > 0 {
 		script = strings.Join(prefix, "\n") + "\n" + script
