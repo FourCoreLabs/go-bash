@@ -13,8 +13,10 @@ import (
 	iofs "io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	gobashfs "github.com/FourCoreLabs/go-bash/fs"
@@ -55,6 +57,23 @@ func (f *FS) resolve(name string) (string, error) {
 	return real, err
 }
 
+// missing turns the answer of Windows to a name that no file can have, such as
+// the * of a pattern without a match, into "there is no such file", so rm -f *
+// in an empty folder is no error.
+func missing(name string, err error) error {
+	const invalidName = syscall.Errno(123)
+	if runtime.GOOS == "windows" && errors.Is(err, invalidName) {
+		return &os.PathError{Op: "open", Path: name, Err: iofs.ErrNotExist}
+	}
+	return err
+}
+
+// existing is resolve for a file that has to be there.
+func (f *FS) existing(name string) (string, error) {
+	real, err := f.resolve(name)
+	return real, missing(name, err)
+}
+
 // ----------------------------------------------------------------------
 // io/fs interfaces
 // ----------------------------------------------------------------------
@@ -68,7 +87,7 @@ func (f *FS) Open(name string) (iofs.File, error) {
 }
 
 func (f *FS) Stat(name string) (os.FileInfo, error) {
-	real, err := f.resolve(translate(name))
+	real, err := f.existing(translate(name))
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +95,7 @@ func (f *FS) Stat(name string) (os.FileInfo, error) {
 }
 
 func (f *FS) ReadDir(name string) ([]iofs.DirEntry, error) {
-	real, err := f.resolve(translate(name))
+	real, err := f.existing(translate(name))
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +122,11 @@ func translate(name string) string {
 // ----------------------------------------------------------------------
 
 func (f *FS) OpenFile(name string, flag int, perm os.FileMode) (gobashfs.File, error) {
-	real, err := f.resolve(name)
+	find := f.existing
+	if flag&os.O_CREATE != 0 {
+		find = f.resolve // whoever makes a file has to hear that the name is wrong
+	}
+	real, err := find(name)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +158,7 @@ func (f *FS) MkdirAll(name string, perm os.FileMode) error {
 }
 
 func (f *FS) Remove(name string) error {
-	real, err := f.resolve(name)
+	real, err := f.existing(name)
 	if err != nil {
 		return err
 	}
@@ -143,7 +166,7 @@ func (f *FS) Remove(name string) error {
 }
 
 func (f *FS) RemoveAll(name string) error {
-	real, err := f.resolve(name)
+	real, err := f.existing(name)
 	if err != nil {
 		return err
 	}
@@ -215,7 +238,8 @@ func (f *FS) Readlink(name string) (string, error) {
 
 func (f *FS) Lstat(name string) (os.FileInfo, error) {
 	real := filepath.Join(f.root, filepath.FromSlash(gobashfs.Clean(translate(name))))
-	return os.Lstat(real)
+	fi, err := os.Lstat(real)
+	return fi, missing(name, err)
 }
 
 func (f *FS) Realpath(name string) (string, error) {
