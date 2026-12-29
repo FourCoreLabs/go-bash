@@ -1,6 +1,7 @@
 package builtinutil
 
 import (
+	"bytes"
 	"regexp"
 	"regexp/syntax"
 	"strings"
@@ -31,6 +32,52 @@ func Prefilter(re *regexp.Regexp) func(line string) bool {
 		}
 		for _, w := range words {
 			if strings.Contains(line, w) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// PrefilterFile is Prefilter for a whole file: false only when re matches in
+// none of its lines. Most files of a tree are ruled out this way, before they
+// are taken apart into lines.
+func PrefilterFile(re *regexp.Regexp) func(data []byte) bool {
+	tree, err := syntax.Parse(re.String(), syntax.Perl)
+	if err != nil {
+		return func([]byte) bool { return true }
+	}
+	return AnyWord(required(tree))
+}
+
+// AnyWord returns a test that is false only for data that holds none of the
+// words. With fold the words are lower case and stand for any case. Without
+// words, or with one that is no plain ASCII, it rules nothing out with fold.
+func AnyWord(words []string, fold bool) func(data []byte) bool {
+	if len(words) == 0 || fold && !isASCII(strings.Join(words, "")) {
+		return func([]byte) bool { return true }
+	}
+	find := make([][]byte, len(words))
+	for i, w := range words {
+		find[i] = []byte(w)
+	}
+	return func(data []byte) bool {
+		if fold {
+			// The two letters outside ASCII that fold into it: the Kelvin sign and the long s.
+			if bytes.Contains(data, []byte("\u212a")) || bytes.Contains(data, []byte("\u017f")) {
+				return true
+			}
+			low := make([]byte, len(data))
+			for i, b := range data {
+				if 'A' <= b && b <= 'Z' {
+					b += 'a' - 'A'
+				}
+				low[i] = b
+			}
+			data = low
+		}
+		for _, w := range find {
+			if bytes.Contains(data, w) {
 				return true
 			}
 		}

@@ -8,16 +8,18 @@ import (
 	iofs "io/fs"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	gbfs "github.com/FourCoreLabs/go-bash/fs"
 	"github.com/FourCoreLabs/go-bash/fs/memfs"
 )
 
-// FS holds /tree with folders of one matching file each.
+// FS holds /tree with folders of one matching file each. Files are read several at a time.
 type FS struct {
 	gbfs.FileSystem
 	Reads, Lists int // files read and folders listed
+	mu           sync.Mutex
 	at           string
 	cancel       context.CancelFunc
 }
@@ -43,6 +45,8 @@ func (f *FS) read(name string) {
 	if !strings.HasSuffix(name, ".txt") {
 		return // rg looks for ignore files
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.Reads++
 	if f.at == "read" {
 		f.cancel()

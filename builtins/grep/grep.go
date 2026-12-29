@@ -34,6 +34,7 @@ Search for PATTERNS in each FILE.
   -i, --ignore-case        ignore case distinctions
   -v, --invert-match       select non-matching lines
   -n, --line-number        print line number with output lines
+  -b, --byte-offset        print where in the file each output line, or match with -o, starts
   -c, --count              print only a count of matching lines per FILE
   -l, --files-with-matches print only names of FILEs with matches
   -L, --files-without-match print only names of FILEs without matches
@@ -52,8 +53,10 @@ Search for PATTERNS in each FILE.
   -q, --quiet              suppress all normal output
   -s, --no-messages        suppress error messages
   -a, --text               no-op (files are always searched as text)
+  -I                       skip binary files
       --include=GLOB       search only files matching GLOB
       --exclude=GLOB       skip files matching GLOB
+      --exclude-dir=GLOB   do not enter folders matching GLOB
       --color[=WHEN]       no-op (sandbox has no TTY)`
 
 // Mode is the default regex mode for a grep variant.
@@ -82,6 +85,7 @@ type opts struct {
 	ignoreCase        bool
 	invert            bool
 	lineNumber        bool
+	byteOffset        bool
 	countOnly         bool
 	filesWithMatch    bool
 	filesWithoutMatch bool
@@ -101,6 +105,8 @@ type opts struct {
 	patterns          []string
 	includeGlob       []string
 	excludeGlob       []string
+	excludeDir        []string
+	skipBinary        bool
 }
 
 // New returns the `grep` command (basic regex by default).
@@ -163,6 +169,8 @@ func RunContext(ctx context.Context, c *command.Context, args []string, defaultM
 			o.invert = true
 		case a == "-n", a == "--line-number":
 			o.lineNumber = true
+		case a == "-b", a == "--byte-offset":
+			o.byteOffset = true
 		case a == "-c", a == "--count":
 			o.countOnly = true
 		case a == "-l", a == "--files-with-matches":
@@ -241,6 +249,10 @@ func RunContext(ctx context.Context, c *command.Context, args []string, defaultM
 			o.includeGlob = append(o.includeGlob, a[len("--include="):])
 		case stdstrings.HasPrefix(a, "--exclude="):
 			o.excludeGlob = append(o.excludeGlob, a[len("--exclude="):])
+		case stdstrings.HasPrefix(a, "--exclude-dir="):
+			o.excludeDir = append(o.excludeDir, stdstrings.TrimSuffix(a[len("--exclude-dir="):], "/"))
+		case a == "-I", a == "--binary-files=without-match":
+			o.skipBinary = true
 		case a == "--color", stdstrings.HasPrefix(a, "--color="), a == "--colour", stdstrings.HasPrefix(a, "--colour="):
 			// no-op (sandbox: no TTY)
 		case a == "--":
@@ -299,17 +311,23 @@ run:
 
 	anyMatch := false
 	anyError := false
-	for _, f := range files {
-		matched, err := searchFile(c, &o, matcher, f)
-		if matched {
-			anyMatch = true
-		}
-		if ctx.Err() != nil {
-			return builtinutil.Errorf(c.Stderr, "grep", 2, "%v", ctx.Err())
-		}
-		if err != nil {
-			anyError = true
-		}
+	if o.recursive {
+		files, anyError = expand(c, &o, files)
+	}
+	type result struct {
+		matched bool
+		err     error
+	}
+	builtinutil.EachFile(ctx, c, files, func(c *command.Context, name string) result {
+		matched, err := searchOne(c, &o, matcher, name)
+		return result{matched, err}
+	}, func(r result) bool {
+		anyMatch = anyMatch || r.matched
+		anyError = anyError || r.err != nil
+		return o.quiet && anyMatch
+	})
+	if err := ctx.Err(); err != nil && !(o.quiet && anyMatch) {
+		return builtinutil.Errorf(c.Stderr, "grep", 2, "%v", err)
 	}
 
 	// As in GNU grep a file that could not be read makes the status 2 even
@@ -328,6 +346,7 @@ run:
 type matcher struct {
 	regex      *regexp.Regexp
 	may        func(line string) bool // false: regex cannot match the line
+	mayFile    func(data []byte) bool // false: nothing in the file can match
 	group      int                    // the submatch that is the match: 0, or what -w or \K keeps
 	fixed      []string
 	ignoreCase bool
@@ -354,6 +373,7 @@ func buildMatcher(o opts) (*matcher, error) {
 			fixed = append(fixed, p)
 		}
 		m.fixed = fixed
+		m.mayFile = builtinutil.AnyWord(fixed, o.ignoreCase)
 		return m, nil
 	}
 	pats := make([]string, len(o.patterns))
@@ -399,7 +419,7 @@ func buildMatcher(o opts) (*matcher, error) {
 		return nil, err
 	}
 	m.regex = re
-	m.may = builtinutil.Prefilter(re)
+	m.may, m.mayFile = builtinutil.Prefilter(re), builtinutil.PrefilterFile(re)
 	m.group = max(re.SubexpIndex(matchGroupName), 0)
 	return m, nil
 }
@@ -527,60 +547,37 @@ func isWord(r rune) bool {
 		(r >= '0' && r <= '9') || r == '_'
 }
 
-func searchFile(c *command.Context, o *opts, m *matcher, name string) (matched bool, err error) {
-	if o.recursive && name != "-" {
-		return searchRecursive(c, o, m, name)
-	}
-	return searchOne(c, o, m, name)
-}
-
-func searchRecursive(c *command.Context, o *opts, m *matcher, root string) (bool, error) {
-	abs := root
-	if root != "-" {
-		abs = builtinutil.ResolvePath(c.Cwd, root)
-	}
-	fi, err := c.FS.Stat(abs)
-	if err != nil {
-		if !o.noMessages {
-			_, _ = fmt.Fprintf(c.Stderr, "grep: %s: %v\n", root, err)
-		}
-		return false, err
-	}
-	any := false
-	var firstErr error
-	if !fi.IsDir() {
-		mt, e := searchOne(c, o, m, root)
-		if mt {
-			any = true
-		}
-		if e != nil {
-			firstErr = e
-		}
-		return any, firstErr
-	}
-	var files []string
-	collect(o.ctx, c, abs, root, &files)
-	sort.Strings(files)
-	for _, f := range files {
-		if err := o.ctx.Err(); err != nil {
-			return any, err
-		}
-		if !matchGlob(o.includeGlob, o.excludeGlob, path.Base(f)) {
+// expand puts the files of a folder in its place. It says true when a name
+// could not be looked at.
+func expand(c *command.Context, o *opts, names []string) (files []string, failed bool) {
+	for _, name := range names {
+		if name == "-" {
+			files = append(files, name)
 			continue
 		}
-		mt, e := searchOne(c, o, m, f)
-		if mt {
-			any = true
+		abs := builtinutil.ResolvePath(c.Cwd, name)
+		fi, err := c.FS.Stat(abs)
+		if err != nil {
+			failed = true
+			if !o.noMessages {
+				_, _ = fmt.Fprintf(c.Stderr, "grep: %s: %v\n", name, err)
+			}
+			continue
 		}
-		if e != nil && firstErr == nil {
-			firstErr = e
+		if !fi.IsDir() {
+			files = append(files, name)
+			continue
 		}
+		var in []string
+		collect(o, c, abs, name, &in)
+		sort.Strings(in)
+		files = append(files, in...)
 	}
-	return any, firstErr
+	return files, failed
 }
 
-func collect(ctx context.Context, c *command.Context, abs, display string, out *[]string) {
-	if ctx.Err() != nil {
+func collect(o *opts, c *command.Context, abs, display string, out *[]string) {
+	if o.ctx.Err() != nil {
 		return
 	}
 	entries, err := c.FS.ReadDir(abs)
@@ -591,10 +588,14 @@ func collect(ctx context.Context, c *command.Context, abs, display string, out *
 		childAbs := path.Join(abs, e.Name())
 		childDisp := path.Join(display, e.Name())
 		if e.IsDir() {
-			collect(ctx, c, childAbs, childDisp, out)
+			if matchGlob(nil, o.excludeDir, e.Name()) {
+				collect(o, c, childAbs, childDisp, out)
+			}
 			continue
 		}
-		*out = append(*out, childDisp)
+		if matchGlob(o.includeGlob, o.excludeGlob, e.Name()) {
+			*out = append(*out, childDisp)
+		}
 	}
 }
 
@@ -630,15 +631,21 @@ func searchOne(c *command.Context, o *opts, m *matcher, name string) (bool, erro
 	if closer != nil {
 		defer func() { _ = closer.Close() }()
 	}
-	data, err := io.ReadAll(r)
+	data, err := builtinutil.ReadAll(r)
 	if err != nil {
 		if !o.noMessages {
 			_, _ = fmt.Fprintf(c.Stderr, "grep: %s: %v\n", name, err)
 		}
 		return false, err
 	}
+	if o.skipBinary && bytes.IndexByte(data[:min(len(data), 32<<10)], 0) >= 0 {
+		return false, nil
+	}
 	// Preserve trailing newline awareness. split on \n; last empty is dropped.
-	lines := splitLines(data)
+	var lines []string
+	if m.invert || m.mayFile(data) {
+		lines = splitLines(data)
+	}
 
 	displayName := name
 	if name == "-" {
@@ -650,6 +657,7 @@ func searchOne(c *command.Context, o *opts, m *matcher, name string) (bool, erro
 	// For -A/-B context.
 	type pending struct {
 		num  int
+		at   int
 		text string
 	}
 	var trailing int // number of trailing context lines still to print
@@ -657,16 +665,18 @@ func searchOne(c *command.Context, o *opts, m *matcher, name string) (bool, erro
 	// Sliding window for "before" context.
 	var beforeBuf []pending
 
-	emitLine := func(num int, text string, isMatch bool) {
+	emitLine := func(num, at int, text string, isMatch bool) {
 		// Separator when there is a gap.
 		if lastPrinted >= 0 && num > lastPrinted+1 && (o.after > 0 || o.before > 0) {
 			buf.WriteString("--\n")
 		}
-		writeLine(&buf, o, m, displayName, num, text, isMatch)
+		writeLine(&buf, o, m, displayName, num, at, text, isMatch)
 		lastPrinted = num
 	}
 
+	at, next := 0, 0
 	for idx, line := range lines {
+		at, next = next, next+len(line)+1
 		if idx%1024 == 0 && o.ctx.Err() != nil {
 			return false, o.ctx.Err() // no count or lines of a part
 		}
@@ -682,16 +692,16 @@ func searchOne(c *command.Context, o *opts, m *matcher, name string) (bool, erro
 				if p.num <= lastPrinted {
 					continue
 				}
-				emitLine(p.num, p.text, false)
+				emitLine(p.num, p.at, p.text, false)
 			}
 			beforeBuf = nil
-			emitLine(num, line, true)
+			emitLine(num, at, line, true)
 			trailing = o.after
 		} else if trailing > 0 {
-			emitLine(num, line, false)
+			emitLine(num, at, line, false)
 			trailing--
 		} else if o.before > 0 {
-			beforeBuf = append(beforeBuf, pending{num: num, text: line})
+			beforeBuf = append(beforeBuf, pending{num: num, at: at, text: line})
 			if len(beforeBuf) > o.before {
 				beforeBuf = beforeBuf[1:]
 			}
@@ -721,7 +731,7 @@ func searchOne(c *command.Context, o *opts, m *matcher, name string) (bool, erro
 	return count > 0, nil
 }
 
-func writeLine(buf *bytes.Buffer, o *opts, m *matcher, name string, num int, line string, isMatch bool) {
+func writeLine(buf *bytes.Buffer, o *opts, m *matcher, name string, num, at int, line string, isMatch bool) {
 	if o.onlyMatching && isMatch {
 		matches := m.allMatches(line)
 		for _, mm := range matches {
@@ -731,6 +741,9 @@ func writeLine(buf *bytes.Buffer, o *opts, m *matcher, name string, num int, lin
 			}
 			if o.lineNumber {
 				prefix += fmt.Sprintf("%d:", num)
+			}
+			if o.byteOffset {
+				prefix += fmt.Sprintf("%d:", at+mm[0])
 			}
 			buf.WriteString(prefix)
 			buf.WriteString(line[mm[0]:mm[1]])
@@ -752,6 +765,13 @@ func writeLine(buf *bytes.Buffer, o *opts, m *matcher, name string, num int, lin
 			prefix += fmt.Sprintf("%d:", num)
 		} else {
 			prefix += fmt.Sprintf("%d-", num)
+		}
+	}
+	if o.byteOffset {
+		if isMatch {
+			prefix += fmt.Sprintf("%d:", at)
+		} else {
+			prefix += fmt.Sprintf("%d-", at)
 		}
 	}
 	buf.WriteString(prefix)

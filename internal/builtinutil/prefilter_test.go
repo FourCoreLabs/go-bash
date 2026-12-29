@@ -19,10 +19,13 @@ func TestPrefilterNeverHidesAMatch(t *testing.T) {
 	}
 	for _, p := range patterns {
 		re := regexp.MustCompile(p)
-		may := Prefilter(re)
+		may, file := Prefilter(re), PrefilterFile(re)
 		for _, l := range lines {
 			if re.MatchString(l) && !may(l) {
 				t.Errorf("%q matches %q but the filter drops it", p, l)
+			}
+			if re.MatchString(l) && !file([]byte("one\n"+l+"\ntwo\n")) {
+				t.Errorf("%q matches %q but its file is dropped", p, l)
 			}
 		}
 	}
@@ -30,7 +33,7 @@ func TestPrefilterNeverHidesAMatch(t *testing.T) {
 
 func TestPrefilterRulesOutLines(t *testing.T) {
 	for _, p := range []string{`CryptProtectData|CryptUnprotectData|DPAPI|[Kk]eyring`, `.{0,60}Token.{0,9}`, `(?i)token|secret`, `\b(?:Token)\b`} {
-		if Prefilter(regexp.MustCompile(p))("    v49 = *(uint64_u *)(uintptr_t)v43;") {
+		if Prefilter(regexp.MustCompile(p))("    v49 = *(uint64_u *)(uintptr_t)v43;") || PrefilterFile(regexp.MustCompile(p))([]byte("\xff\xfe\nv43;\n")) {
 			t.Errorf("%q: a line without any of its words is not ruled out", p)
 		}
 	}

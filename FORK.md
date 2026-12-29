@@ -54,7 +54,13 @@ Upstream mark3labs/go-bash **`a055aa7`** (v0.1.0), imported without history.
   `grep.RunContext` takes the context; `grep.Run` is kept for callers that have
   none.
 * `builtins/grep`, `rg`: lines that lack every word a match must contain are
-  skipped before Go's regexp sees them (`internal/builtinutil/prefilter.go`).
+  skipped before Go's regexp sees them (`internal/builtinutil/prefilter.go`),
+  and files that lack them all before they are taken apart into lines. Files
+  are read several at a time and printed in their order (`each.go`). Windows
+  checks a file when it is opened for the first time, so the first search of a
+  new tree of 6,700 files took 70 seconds and now takes 7; later ones took 1.7
+  and take 0.5.
+* `builtins/grep`: `-b`, `-I` and `--exclude-dir`. `builtins/nl`: `-v`.
 * `result.go`, `bash.go`: `BashExecResult.Cwd` reports the directory the script
   finished in, so a host can carry `cd` across executions.
 * `interp/runner.go`: every runner uses the sh fork's `VFSPaths()`, because

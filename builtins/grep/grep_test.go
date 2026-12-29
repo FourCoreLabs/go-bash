@@ -3,6 +3,7 @@ package grep_test
 import (
 	"bytes"
 	"context"
+	"path"
 	"strings"
 	"testing"
 
@@ -17,6 +18,9 @@ func runWith(t *testing.T, stdin string, files map[string]string, args ...string
 	t.Helper()
 	fs := memfs.New()
 	for p, content := range files {
+		if err := fs.MkdirAll(path.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := fs.WriteFile(p, []byte(content), 0o644); err != nil {
 			t.Fatalf("write %s: %v", p, err)
 		}
@@ -208,5 +212,31 @@ func TestUnknown(t *testing.T) {
 	_, e, code := run(t, "", "--bogus")
 	if code != 2 || !strings.Contains(e, "usage:") {
 		t.Errorf("got code=%d e=%q", code, e)
+	}
+}
+
+// What a search of a tree leaves out, and that a file which is ruled out as a
+// whole is still counted and listed.
+func TestATreeWithBinariesAndFolders(t *testing.T) {
+	files := map[string]string{
+		"/t/a.txt": "one secret\n", "/t/b.bin": "\x00\x01secret\n", "/t/none.txt": "nothing\n", "/two/x": "zero\none\nmore\n",
+		"/t/node_modules/x.js": "secret\n", "/t/sub/c.txt": "SECRET\n",
+	}
+	for args, want := range map[string]string{
+		"-r secret t": "t/a.txt:one secret\nt/b.bin:\x00\x01secret\nt/node_modules/x.js:secret\n",
+		"-rIi --exclude-dir=node_modules secret t": "t/a.txt:one secret\nt/sub/c.txt:SECRET\n",
+		"-rIL secret t":                 "t/none.txt\nt/sub/c.txt\n",
+		"-rc secret t/none.txt t/a.txt": "t/a.txt:1\nt/none.txt:0\n",
+		"-rvh secret t/none.txt":        "nothing\n",
+		"-b secret t/a.txt":             "0:one secret\n",
+		"-abo secret t/b.bin":           "2:secret\n",
+		"-nb -A1 one two/x":             "2:5:one\n3-9-more\n",
+	} {
+		if out, errs, _ := runWith(t, "", files, strings.Fields(args)...); out != want {
+			t.Errorf("grep %s: %q %s", args, out, errs)
+		}
+	}
+	if out, _, code := runWith(t, "", files, "-r", "secret", "gone", "t/a.txt"); code != 2 || out != "t/a.txt:one secret\n" {
+		t.Errorf("%d %q", code, out)
 	}
 }

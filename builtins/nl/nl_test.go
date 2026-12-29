@@ -60,3 +60,11 @@ func TestNlUnknown(t *testing.T) {
 		t.Errorf("got code=%d e=%q", code, e)
 	}
 }
+
+func TestNlFrom(t *testing.T) {
+	for _, args := range [][]string{{"-v", "40"}, {"-v40"}, {"--starting-line-number=40"}} {
+		if out, errs, _ := run(t, "a\nb\n", args...); out != "    40\ta\n    41\tb\n" {
+			t.Errorf("%v: %q %s", args, out, errs)
+		}
+	}
+}

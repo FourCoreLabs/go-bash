@@ -2,8 +2,10 @@ package builtinutil
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
+	iofs "io/fs"
 	"strings"
 
 	"github.com/FourCoreLabs/go-bash/command"
@@ -29,6 +31,19 @@ func OpenInput(c *command.Context, name string) (io.Reader, io.Closer, error) {
 		return nil, nil, err
 	}
 	return f, f, nil
+}
+
+// ReadAll is io.ReadAll without growing a buffer again and again when the size
+// of the file is known.
+func ReadAll(r io.Reader) ([]byte, error) {
+	var buf bytes.Buffer
+	if f, ok := r.(interface{ Stat() (iofs.FileInfo, error) }); ok {
+		if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() && fi.Size() < 1<<30 {
+			buf.Grow(int(fi.Size()) + bytes.MinRead)
+		}
+	}
+	_, err := buf.ReadFrom(r)
+	return buf.Bytes(), err
 }
 
 // ReadAllInputs reads each operand sequentially (with the same "-"

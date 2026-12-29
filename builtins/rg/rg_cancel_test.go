@@ -8,6 +8,7 @@ import (
 
 	"github.com/FourCoreLabs/go-bash/builtins/rg"
 	"github.com/FourCoreLabs/go-bash/command"
+	"github.com/FourCoreLabs/go-bash/internal/builtinutil"
 	"github.com/FourCoreLabs/go-bash/internal/cancelfs"
 )
 
@@ -17,12 +18,12 @@ func TestCancelStopsTheSearch(t *testing.T) {
 		t.Run(at, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			fs := cancelfs.New(t, 50, at, cancel)
+			fs := cancelfs.New(t, 500, at, cancel)
 			var o, e bytes.Buffer
 			res := rg.New().Execute(ctx, []string{"rg", "x", "/tree"}, &command.Context{
 				FS: fs, Cwd: "/", Stdin: strings.NewReader(""), Stdout: &o, Stderr: &e,
 			})
-			if fs.Reads > 1 || at == "list" && (fs.Lists > 2 || fs.Reads > 0) {
+			if fs.Reads > builtinutil.AtOnce() || at == "list" && (fs.Lists > 2 || fs.Reads > 0) {
 				t.Errorf("went on after the cancellation: %d files read, %d folders listed", fs.Reads, fs.Lists)
 			}
 			if res.ExitCode != 2 {

@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	stdstrings "strings"
@@ -380,53 +381,24 @@ run:
 		o.heading = false
 	}
 
-	anyMatch := false
+	var chosen []string
 	for _, f := range files {
-		if ctx.Err() != nil {
-			break
-		}
 		base := path.Base(f)
-		if len(typeGlobs) > 0 {
-			ok := false
-			for _, g := range typeGlobs {
-				if m, _ := path.Match(g, base); m {
-					ok = true
-					break
-				}
-			}
-			if !ok {
-				continue
-			}
+		any := func(globs []string) bool {
+			return slices.ContainsFunc(globs, func(g string) bool { m, _ := path.Match(g, base); return m })
 		}
-		if len(includes) > 0 {
-			ok := false
-			for _, g := range includes {
-				if m, _ := path.Match(g, base); m {
-					ok = true
-					break
-				}
-			}
-			if !ok {
-				continue
-			}
-		}
-		skip := false
-		for _, g := range excludes {
-			if m, _ := path.Match(g, base); m {
-				skip = true
-				break
-			}
-		}
-		if skip {
-			continue
-		}
-		if searchFile(ctx, c, &o, re, f, stdinData) {
-			anyMatch = true
-			if o.quiet {
-				break
-			}
+		if (len(typeGlobs) == 0 || any(typeGlobs)) && (len(includes) == 0 || any(includes)) && !any(excludes) {
+			chosen = append(chosen, f)
 		}
 	}
+	may, mayFile := builtinutil.Prefilter(re), builtinutil.PrefilterFile(re)
+	anyMatch := false
+	builtinutil.EachFile(ctx, c, chosen, func(c *command.Context, name string) bool {
+		return searchFile(ctx, c, &o, re, may, mayFile, name, stdinData)
+	}, func(matched bool) bool {
+		anyMatch = anyMatch || matched
+		return matched && o.quiet
+	})
 	if err := ctx.Err(); err != nil {
 		return builtinutil.Errorf(c.Stderr, "rg", 2, "%v", err) // the search was not complete
 	}
@@ -494,7 +466,7 @@ func walk(ctx context.Context, c *command.Context, abs, display string, o *opts,
 	}
 }
 
-func searchFile(ctx context.Context, c *command.Context, o *opts, re *regexp.Regexp, name string, stdin []byte) bool {
+func searchFile(ctx context.Context, c *command.Context, o *opts, re *regexp.Regexp, may func(string) bool, mayFile func([]byte) bool, name string, stdin []byte) bool {
 	var data []byte
 	if name == "-" {
 		data = stdin
@@ -506,7 +478,10 @@ func searchFile(ctx context.Context, c *command.Context, o *opts, re *regexp.Reg
 			return false
 		}
 	}
-	lines := splitLines(data)
+	var lines []string
+	if o.invert || o.asJSON || mayFile(data) {
+		lines = splitLines(data)
+	}
 
 	display := name
 	if name == "-" {
@@ -515,7 +490,6 @@ func searchFile(ctx context.Context, c *command.Context, o *opts, re *regexp.Reg
 
 	matchLines := make([]int, 0)
 	matchSpans := make(map[int][][2]int)
-	may := builtinutil.Prefilter(re)
 	for idx, line := range lines {
 		if idx%1024 == 0 && ctx.Err() != nil {
 			return false

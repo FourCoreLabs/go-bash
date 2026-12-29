@@ -3,7 +3,7 @@
 // Flags: -b STYLE (a=all, t=non-empty (default), n=none),
 //
 //	-n FORMAT (ln/rn/rz), -w WIDTH (default 6),
-//	-s SEP (default tab).
+//	-s SEP (default tab), -v NUM (first number).
 package nl
 
 import (
@@ -17,14 +17,15 @@ import (
 	"github.com/FourCoreLabs/go-bash/internal/builtinutil"
 )
 
-const usage = "nl [-b STYLE] [-n FORMAT] [-w WIDTH] [-s SEP] [FILE...]"
+const usage = "nl [-b STYLE] [-n FORMAT] [-w WIDTH] [-s SEP] [-v NUM] [FILE...]"
 const helpText = `Usage: nl [OPTION]... [FILE]...
 Write each FILE to standard output, with line numbers added.
 
   -b, --body-numbering=STYLE   use STYLE for numbering body lines (a=all, t=text, n=none)
   -n, --number-format=FORMAT   ln (left), rn (right, no zero), rz (right, zero)
   -w, --number-width=WIDTH     use WIDTH columns for line numbers (default 6)
-  -s, --number-separator=SEP   add SEP after the line number (default TAB)`
+  -s, --number-separator=SEP   add SEP after the line number (default TAB)
+  -v, --starting-line-number=NUM  number of the first line (default 1)`
 
 // New returns the nl command.
 func New() command.Command { return command.Define("nl", run) }
@@ -34,8 +35,9 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 	format := "rn"
 	width := 6
 	sep := "\t"
+	num := 0
 	var files []string
-	args = builtinutil.ExpandShortOptions(args, "bnws", false, "--body-numbering", "--number-format", "--number-width", "--number-separator")
+	args = builtinutil.ExpandShortOptions(args, "bnwsv", false, "--starting-line-number", "--body-numbering", "--number-format", "--number-width", "--number-separator")
 	i := 1
 	for ; i < len(args); i++ {
 		a := args[i]
@@ -83,6 +85,17 @@ func run(_ context.Context, args []string, c *command.Context) command.Result {
 			sep = args[i]
 		case strings.HasPrefix(a, "--number-separator="):
 			sep = strings.TrimPrefix(a, "--number-separator=")
+		case (a == "-v" || a == "--starting-line-number") && i+1 < len(args), strings.HasPrefix(a, "--starting-line-number="):
+			_, v, ok := strings.Cut(a, "=")
+			if !ok {
+				i++
+				v = args[i]
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return builtinutil.Errorf(c.Stderr, "nl", 1, "invalid starting line number: %s", v)
+			}
+			num = n - 1
 		case a == "--":
 			i++
 			files = append(files, args[i:]...)
@@ -97,7 +110,6 @@ run:
 	if len(files) == 0 {
 		files = []string{"-"}
 	}
-	num := 0
 	exit := 0
 	for _, f := range files {
 		r, closer, err := builtinutil.OpenInput(c, f)
