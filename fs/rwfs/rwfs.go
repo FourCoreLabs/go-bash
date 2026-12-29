@@ -63,7 +63,7 @@ func (f *FS) resolve(name string) (string, error) {
 func missing(name string, err error) error {
 	const invalidName = syscall.Errno(123)
 	if runtime.GOOS == "windows" && errors.Is(err, invalidName) {
-		return &os.PathError{Op: "open", Path: name, Err: iofs.ErrNotExist}
+		return &os.PathError{Op: "open", Path: name, Err: syscall.ENOENT}
 	}
 	return err
 }
@@ -91,7 +91,8 @@ func (f *FS) Stat(name string) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.Stat(real)
+	fi, err := os.Stat(real)
+	return fi, missing(name, err)
 }
 
 func (f *FS) ReadDir(name string) ([]iofs.DirEntry, error) {
@@ -101,7 +102,7 @@ func (f *FS) ReadDir(name string) ([]iofs.DirEntry, error) {
 	}
 	entries, err := os.ReadDir(real)
 	if err != nil {
-		return nil, err
+		return nil, missing(name, err)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	return entries, nil
@@ -122,16 +123,15 @@ func translate(name string) string {
 // ----------------------------------------------------------------------
 
 func (f *FS) OpenFile(name string, flag int, perm os.FileMode) (gobashfs.File, error) {
-	find := f.existing
-	if flag&os.O_CREATE != 0 {
-		find = f.resolve // whoever makes a file has to hear that the name is wrong
+	real, err := f.resolve(name)
+	var osFile *os.File
+	if err == nil {
+		osFile, err = realfs.OpenFileNoFollow(real, flag, perm, f.allowSymlinks)
 	}
-	real, err := find(name)
 	if err != nil {
-		return nil, err
-	}
-	osFile, err := realfs.OpenFileNoFollow(real, flag, perm, f.allowSymlinks)
-	if err != nil {
+		if flag&os.O_CREATE == 0 { // whoever makes a file has to hear that the name is wrong
+			err = missing(name, err)
+		}
 		return nil, err
 	}
 	return &fileHandle{File: osFile}, nil
@@ -162,7 +162,7 @@ func (f *FS) Remove(name string) error {
 	if err != nil {
 		return err
 	}
-	return os.Remove(real)
+	return missing(name, os.Remove(real))
 }
 
 func (f *FS) RemoveAll(name string) error {
@@ -170,7 +170,7 @@ func (f *FS) RemoveAll(name string) error {
 	if err != nil {
 		return err
 	}
-	return os.RemoveAll(real)
+	return missing(name, os.RemoveAll(real))
 }
 
 func (f *FS) Rename(oldpath, newpath string) error {

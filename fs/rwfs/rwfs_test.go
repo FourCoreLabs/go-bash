@@ -43,17 +43,23 @@ func TestPathTraversalRejected(t *testing.T) {
 }
 
 func TestImpossibleNameDoesNotExist(t *testing.T) {
-	f, err := rwfs.New(rwfs.Options{Root: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"/*", "/a?b"} {
-		_, stat := f.Stat(name)
-		_, lstat := f.Lstat(name)
-		_, read := f.OpenFile(name, os.O_RDONLY, 0)
-		for _, err := range []error{stat, lstat, read, f.Remove(name)} {
-			if !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("%s: %v", name, err)
+	for _, links := range []bool{false, true} {
+		f, err := rwfs.New(rwfs.Options{Root: t.TempDir(), AllowSymlinks: links})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Mkdir("/d", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"/*", "/a?b", "/d/*.txt"} {
+			_, stat := f.Stat(name)
+			_, lstat := f.Lstat(name)
+			_, read := f.OpenFile(name, os.O_RDONLY, 0)
+			_, list := f.ReadDir(name)
+			for i, err := range []error{stat, lstat, read, list, f.Remove(name)} {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s, links %v, call %d: %v", name, links, i, err)
+				}
 			}
 		}
 	}
