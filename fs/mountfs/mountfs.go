@@ -30,6 +30,9 @@ type Mount struct {
 type Options struct {
 	Base   gobashfs.FileSystem
 	Mounts []Mount
+	// Rename, when set, may map every requested path to another one before
+	// its mount is looked up, such as D:/x of Windows to the mount /d.
+	Rename func(name string) string
 }
 
 // FS is the composed FileSystem.
@@ -37,6 +40,7 @@ type FS struct {
 	mu     sync.RWMutex
 	base   gobashfs.FileSystem
 	mounts []Mount
+	rename func(string) string
 }
 
 // New constructs an FS.
@@ -44,7 +48,7 @@ func New(opts Options) (*FS, error) {
 	if opts.Base == nil {
 		return nil, errors.New("mountfs: Base is required")
 	}
-	f := &FS{base: opts.Base}
+	f := &FS{base: opts.Base, rename: opts.Rename}
 	for _, m := range opts.Mounts {
 		if err := f.Mount(m.Path, m.FileSystem); err != nil {
 			return nil, err
@@ -92,6 +96,9 @@ func (f *FS) Unmount(path string) error {
 // resolve returns the child FileSystem and translated path for name. If
 // no mount matches, returns the base FS with name unchanged.
 func (f *FS) resolve(name string) (gobashfs.FileSystem, string) {
+	if f.rename != nil {
+		name = f.rename(name)
+	}
 	clean := gobashfs.Clean(translate(name))
 	f.mu.RLock()
 	defer f.mu.RUnlock()

@@ -61,6 +61,8 @@ Upstream mark3labs/go-bash **`a055aa7`** (v0.1.0), imported without history.
   new tree of 6,700 files took 70 seconds and now takes 7; later ones took 1.7
   and take 0.5.
 * `builtins/grep`: `-b`, `-I` and `--exclude-dir`. `builtins/nl`: `-v`.
+* `fs/mountfs`: `Options.Rename` maps a requested path before its mount is looked
+  up, so a host can accept `D:/x` for its mount `/d`.
 * `result.go`, `bash.go`: `BashExecResult.Cwd` reports the directory the script
   finished in, so a host can carry `cd` across executions.
 * `interp/runner.go`: every runner uses the sh fork's `VFSPaths()`, because

@@ -1,6 +1,7 @@
 package mountfs_test
 
 import (
+	"strings"
 	"testing"
 
 	gobashfs "github.com/FourCoreLabs/go-bash/fs"
@@ -60,5 +61,23 @@ func TestMountRouting(t *testing.T) {
 	}
 	if _, err := base.ReadFile("/mnt/new.txt"); err == nil {
 		t.Errorf("base received write that should have gone to child")
+	}
+}
+
+func TestRenameMapsAPathToItsMount(t *testing.T) {
+	child := memfs.New()
+	fs, err := mountfs.New(mountfs.Options{
+		Base:   memfs.New(),
+		Mounts: []mountfs.Mount{{Path: "/d", FileSystem: child}},
+		Rename: func(name string) string { return strings.Replace(name, "/work/D:/", "/d/", 1) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fs.WriteFile("/work/D:/a.txt", []byte("v"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := child.ReadFile("/a.txt"); err != nil || string(got) != "v" {
+		t.Fatalf("%q %v", got, err)
 	}
 }
